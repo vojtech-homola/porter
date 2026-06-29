@@ -1,0 +1,15 @@
+[package]
+name = "porter"
+version = "0.1.0"
+edition = "2021"
+description = "A Rust desktop GUI application built with egui."
+license = "MIT"
+repository = "https://github.com/vojtech-homola/porter"
+
+[dependencies]
+eframe = "0.29"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
