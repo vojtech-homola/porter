@@ -329,6 +329,9 @@ impl PorterApp {
         snapshots: &HashMap<TunnelKey, TunnelSnapshot>,
         actions: &mut Vec<UiAction>,
     ) {
+        show_ports_table_header(ui);
+        ui.add_space(4.0);
+
         if self.config.remotes.is_empty() {
             ui.add_space(24.0);
             ui.vertical_centered(|ui| {
@@ -808,6 +811,62 @@ fn show_remote(
     });
 }
 
+const PORT_NUMBER_COLUMN_WIDTH: f32 = 58.0;
+const PORT_ENABLED_COLUMN_WIDTH: f32 = 58.0;
+const PORT_STATUS_COLUMN_WIDTH: f32 = 88.0;
+const PORT_ACTION_COLUMN_WIDTH: f32 = 62.0;
+const PORT_TABLE_SPACING: [f32; 2] = [12.0, 8.0];
+
+fn show_ports_table_header(ui: &mut egui::Ui) {
+    let content_inset = egui::Frame::group(ui.style()).total_margin().left;
+
+    ui.horizontal(|ui| {
+        ui.add_space(content_inset);
+
+        egui::Grid::new("ports_header")
+            .num_columns(5)
+            .spacing(PORT_TABLE_SPACING)
+            .show(ui, |ui| {
+                show_ports_header_cell(ui, PORT_NUMBER_COLUMN_WIDTH, "Remote");
+                show_ports_header_cell(ui, PORT_NUMBER_COLUMN_WIDTH, "Local");
+                show_ports_header_cell(ui, PORT_ENABLED_COLUMN_WIDTH, "Enabled");
+                show_ports_header_cell_left(ui, PORT_STATUS_COLUMN_WIDTH, "Status");
+                show_ports_header_cell(ui, PORT_ACTION_COLUMN_WIDTH, "");
+                ui.end_row();
+            });
+    });
+}
+
+fn show_ports_header_cell(ui: &mut egui::Ui, width: f32, label: &str) {
+    let row_height = ui.spacing().interact_size.y;
+    let (rect, _response) = ui.allocate_exact_size(Vec2::new(width, row_height), Sense::hover());
+
+    if label.is_empty() {
+        return;
+    }
+
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::TextStyle::Body.resolve(ui.style()),
+        ui.visuals().text_color(),
+    );
+}
+
+fn show_ports_header_cell_left(ui: &mut egui::Ui, width: f32, label: &str) {
+    let row_height = ui.spacing().interact_size.y;
+    let (rect, _response) = ui.allocate_exact_size(Vec2::new(width, row_height), Sense::hover());
+
+    ui.painter().text(
+        rect.left_center(),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::TextStyle::Body.resolve(ui.style()),
+        ui.visuals().text_color(),
+    );
+}
+
 fn show_ports_table(
     ui: &mut egui::Ui,
     remote: &mut RemoteConfig,
@@ -815,18 +874,10 @@ fn show_ports_table(
     actions: &mut Vec<UiAction>,
 ) {
     egui::Grid::new(format!("ports_{}", remote.id))
-        .num_columns(6)
+        .num_columns(5)
         .striped(true)
-        .spacing([12.0, 8.0])
+        .spacing(PORT_TABLE_SPACING)
         .show(ui, |ui| {
-            ui.label(RichText::new("Label").strong());
-            ui.label(RichText::new("Remote").strong());
-            ui.label(RichText::new("Local").strong());
-            ui.label(RichText::new("Enabled").strong());
-            ui.label(RichText::new("Status").strong());
-            ui.label("");
-            ui.end_row();
-
             for port in &mut remote.ports {
                 let key = TunnelKey {
                     remote_id: remote.id,
@@ -834,45 +885,46 @@ fn show_ports_table(
                 };
                 let snapshot = snapshots.get(&key).cloned().unwrap_or_default();
                 let can_edit = !snapshot.enabled;
-
-                let mut label_text = port.label.clone().unwrap_or_default();
-                if ui
-                    .add_enabled(
-                        can_edit,
-                        egui::TextEdit::singleline(&mut label_text).desired_width(150.0),
-                    )
-                    .changed()
-                {
-                    port.label = non_empty(label_text.trim());
-                    actions.push(UiAction::Dirty);
-                }
+                let row_height = ui.spacing().interact_size.y;
 
                 if ui
-                    .add_enabled(
-                        can_edit,
-                        egui::DragValue::new(&mut port.remote_port)
-                            .range(1..=65535)
-                            .speed(1.0),
-                    )
+                    .add_enabled_ui(can_edit, |ui| {
+                        ui.add_sized(
+                            [PORT_NUMBER_COLUMN_WIDTH, row_height],
+                            egui::DragValue::new(&mut port.remote_port)
+                                .range(1..=65535)
+                                .speed(1.0),
+                        )
+                    })
+                    .inner
                     .changed()
                 {
                     actions.push(UiAction::Dirty);
                 }
 
                 if ui
-                    .add_enabled(
-                        can_edit,
-                        egui::DragValue::new(&mut port.local_port)
-                            .range(1..=65535)
-                            .speed(1.0),
-                    )
+                    .add_enabled_ui(can_edit, |ui| {
+                        ui.add_sized(
+                            [PORT_NUMBER_COLUMN_WIDTH, row_height],
+                            egui::DragValue::new(&mut port.local_port)
+                                .range(1..=65535)
+                                .speed(1.0),
+                        )
+                    })
+                    .inner
                     .changed()
                 {
                     actions.push(UiAction::Dirty);
                 }
 
                 let mut enabled = snapshot.enabled;
-                if ui.checkbox(&mut enabled, "").changed() {
+                if ui
+                    .add_sized(
+                        [PORT_ENABLED_COLUMN_WIDTH, row_height],
+                        egui::Checkbox::new(&mut enabled, ""),
+                    )
+                    .changed()
+                {
                     actions.push(UiAction::TogglePort {
                         remote_id: remote.id,
                         port_id: port.id,
@@ -880,10 +932,16 @@ fn show_ports_table(
                     });
                 }
 
-                show_tunnel_status(ui, &snapshot.status);
+                show_tunnel_status_cell(ui, &snapshot.status, PORT_STATUS_COLUMN_WIDTH);
 
                 if ui
-                    .add_enabled(!snapshot.enabled, egui::Button::new("Remove"))
+                    .add_enabled_ui(!snapshot.enabled, |ui| {
+                        ui.add_sized(
+                            [PORT_ACTION_COLUMN_WIDTH, row_height],
+                            egui::Button::new("Remove"),
+                        )
+                    })
+                    .inner
                     .clicked()
                 {
                     actions.push(UiAction::RemovePort(remote.id, port.id));
@@ -899,21 +957,34 @@ fn status_dot(ui: &mut egui::Ui, color: Color32, label: &str) {
     response.on_hover_text(label);
 }
 
-fn show_tunnel_status(ui: &mut egui::Ui, status: &TunnelStatus) {
+fn show_tunnel_status_cell(ui: &mut egui::Ui, status: &TunnelStatus, width: f32) {
+    let row_height = ui.spacing().interact_size.y;
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, row_height), Sense::hover());
+    let (color, text, hover_text) = tunnel_status_view(status);
+
+    ui.painter().with_clip_rect(rect).text(
+        rect.left_center(),
+        egui::Align2::LEFT_CENTER,
+        text,
+        egui::TextStyle::Body.resolve(ui.style()),
+        color,
+    );
+
+    if let Some(hover_text) = hover_text {
+        response.on_hover_text(hover_text);
+    }
+}
+
+fn tunnel_status_view(status: &TunnelStatus) -> (Color32, &str, Option<&str>) {
     match status {
-        TunnelStatus::Stopped => {
-            ui.colored_label(Color32::from_gray(130), "stopped");
-        }
-        TunnelStatus::Running => {
-            ui.colored_label(Color32::from_rgb(46, 125, 50), "running");
-        }
-        TunnelStatus::PasswordRequired(message) => {
-            ui.colored_label(Color32::from_rgb(170, 90, 0), "password required")
-                .on_hover_text(message.as_str());
-        }
-        TunnelStatus::Error(error) => {
-            ui.colored_label(Color32::from_rgb(190, 60, 50), error.as_str());
-        }
+        TunnelStatus::Stopped => (Color32::from_gray(130), "stopped", None),
+        TunnelStatus::Running => (Color32::from_rgb(46, 125, 50), "running", None),
+        TunnelStatus::PasswordRequired(message) => (
+            Color32::from_rgb(170, 90, 0),
+            "password required",
+            Some(message.as_str()),
+        ),
+        TunnelStatus::Error(error) => (Color32::from_rgb(190, 60, 50), error.as_str(), None),
     }
 }
 
