@@ -103,10 +103,8 @@ impl TunnelManager {
         let state = self.states.entry(key).or_default();
         if !is_local_port_available(port.local_port) {
             state.enabled = false;
-            state.status = TunnelStatus::Error(format!(
-                "local port {} is already in use",
-                port.local_port
-            ));
+            state.status =
+                TunnelStatus::Error(format!("local port {} is already in use", port.local_port));
             return;
         }
 
@@ -169,15 +167,16 @@ impl TunnelManager {
             match process.child.try_wait() {
                 Ok(Some(status)) => {
                     let stderr = read_stderr_summary(&process.stderr);
-                    let message = if stderr.is_empty() {
+                    let raw_message = if stderr.is_empty() {
                         format!("ssh exited with status {status}")
                     } else {
                         stderr
                     };
+                    let message = user_facing_ssh_error(&raw_message);
                     state.enabled = false;
                     state.process = None;
-                    state.status = if looks_like_password_required(&message) {
-                        TunnelStatus::PasswordRequired(message)
+                    state.status = if looks_like_password_required(&raw_message) {
+                        TunnelStatus::PasswordRequired(raw_message)
                     } else {
                         TunnelStatus::Error(message)
                     };
@@ -244,9 +243,7 @@ pub fn build_ssh_args(
     }
 
     args.push("-L".to_owned());
-    args.push(format!(
-        "127.0.0.1:{local_port}:127.0.0.1:{remote_port}"
-    ));
+    args.push(format!("127.0.0.1:{local_port}:127.0.0.1:{remote_port}"));
 
     if let Some(port) = target.ssh_port() {
         args.push("-p".to_owned());
@@ -337,6 +334,27 @@ fn looks_like_password_required(message: &str) -> bool {
             || lower.contains("publickey"))
 }
 
+fn user_facing_ssh_error(message: &str) -> String {
+    let lower = message.to_lowercase();
+    if lower.contains("client_loop: send disconnect")
+        || lower.contains("connection reset")
+        || lower.contains("broken pipe")
+    {
+        "disconnected".to_owned()
+    } else if lower.contains("connection timed out")
+        || lower.contains("operation timed out")
+        || lower.contains("network is unreachable")
+        || lower.contains("no route to host")
+        || lower.contains("connection refused")
+        || lower.contains("could not resolve hostname")
+        || lower.contains("temporary failure in name resolution")
+    {
+        "connection failed".to_owned()
+    } else {
+        message.to_owned()
+    }
+}
+
 fn shorten(value: &str) -> String {
     const MAX_CHARS: usize = 500;
     let trimmed = value.trim();
@@ -407,6 +425,26 @@ mod tests {
         assert!(looks_like_password_required(
             "Permission denied (publickey,password)."
         ));
+    }
+
+    #[test]
+    fn simplifies_ssh_disconnect_noise() {
+        assert_eq!(
+            user_facing_ssh_error(
+                "client_loop: send disconnect: Connection reset\r\nclient_loop: send disconnect: Unknown error"
+            ),
+            "disconnected"
+        );
+    }
+
+    #[test]
+    fn simplifies_network_connection_failures() {
+        assert_eq!(
+            user_facing_ssh_error(
+                "ssh: connect to host example.com port 22: Network is unreachable"
+            ),
+            "connection failed"
+        );
     }
 
     #[test]

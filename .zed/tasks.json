@@ -1,0 +1,7 @@
+[
+  {
+    "label": "deploy_win",
+    "command": "cp",
+    "args": ["$ZED_WORKTREE_ROOT/target/release/porter.exe", "$USERPROFILE/.local/bin/porter.exe"]
+  }
+]
