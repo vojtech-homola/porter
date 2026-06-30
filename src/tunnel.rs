@@ -339,6 +339,8 @@ fn user_facing_ssh_error(message: &str) -> String {
     if lower.contains("client_loop: send disconnect")
         || lower.contains("connection reset")
         || lower.contains("broken pipe")
+        || lower.contains("closed by remote host")
+        || (lower.starts_with("connection to ") && lower.contains(" closed"))
     {
         "disconnected".to_owned()
     } else if lower.contains("connection timed out")
@@ -433,6 +435,22 @@ mod tests {
             user_facing_ssh_error(
                 "client_loop: send disconnect: Connection reset\r\nclient_loop: send disconnect: Unknown error"
             ),
+            "disconnected"
+        );
+    }
+
+    #[test]
+    fn simplifies_closed_connection_messages() {
+        assert_eq!(
+            user_facing_ssh_error("Connection to 127.0.0.1 closed by remote host."),
+            "disconnected"
+        );
+        assert_eq!(
+            user_facing_ssh_error("Connection to workstation closed."),
+            "disconnected"
+        );
+        assert_eq!(
+            user_facing_ssh_error("kex_exchange_identification: Connection closed by remote host"),
             "disconnected"
         );
     }

@@ -1,7 +1,6 @@
 [
   {
     "label": "deploy_win",
-    "command": "cp",
-    "args": ["$ZED_WORKTREE_ROOT/target/release/porter.exe", "$USERPROFILE/.local/bin/porter.exe"]
+    "command": "cargo build --release; if ($LASTEXITCODE -eq 0) { New-Item -ItemType Directory -Force \"$env:USERPROFILE/.local/bin\" | Out-Null; cp \"$ZED_WORKTREE_ROOT/target/release/porter.exe\" \"$env:USERPROFILE/.local/bin/porter.exe\" }"
   }
 ]

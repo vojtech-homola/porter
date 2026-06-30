@@ -281,6 +281,19 @@ impl PorterApp {
     }
 
     fn show_top_bar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<UiAction>) {
+        let row_height = ui.spacing().interact_size.y;
+        let center = egui::pos2(
+            ui.available_rect_before_wrap().center().x,
+            ui.cursor().top() + row_height / 2.0,
+        );
+        ui.painter().text(
+            center,
+            egui::Align2::CENTER_CENTER,
+            format!("Porter v{}", env!("CARGO_PKG_VERSION")),
+            egui::TextStyle::Body.resolve(ui.style()),
+            Color32::from_gray(130),
+        );
+
         ui.horizontal(|ui| {
             if ui.button("Add remote").clicked() {
                 self.add_dialog.open = true;
@@ -984,10 +997,23 @@ fn tunnel_status_view(status: &TunnelStatus) -> (Color32, &str, Option<&str>) {
             "password required",
             Some(message.as_str()),
         ),
-        TunnelStatus::Error(error) => (Color32::from_rgb(190, 60, 50), error.as_str(), None),
+        TunnelStatus::Error(error) => {
+            let text = short_error_status(error);
+            let hover_text = (text != error.as_str()).then_some(error.as_str());
+            (Color32::from_rgb(190, 60, 50), text, hover_text)
+        }
     }
 }
 
+fn short_error_status(error: &str) -> &str {
+    match error {
+        "connection failed" | "disconnected" => error,
+        _ if error.starts_with("local port ") && error.ends_with(" is already in use") => {
+            "port in use"
+        }
+        _ => "error",
+    }
+}
 
 fn non_empty(value: &str) -> Option<String> {
     if value.is_empty() {

@@ -21,7 +21,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("Porter")
             .with_icon(icon::egui_icon())
-            .with_inner_size([960.0, 640.0])
+            .with_inner_size([720.0, 460.0])
             .with_min_inner_size([720.0, 460.0]),
         wgpu_options: eframe::WgpuConfiguration::default()
             .with_surface_config(eframe::SurfaceConfig::HIGH_THROUGHPUT),
