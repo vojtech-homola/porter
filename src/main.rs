@@ -34,8 +34,6 @@ fn main() -> eframe::Result {
             .with_icon(icon::egui_icon())
             .with_inner_size([720.0, 460.0])
             .with_min_inner_size([720.0, 460.0]),
-        wgpu_options: eframe::WgpuConfiguration::default()
-            .with_surface_config(eframe::SurfaceConfig::HIGH_THROUGHPUT),
         ..Default::default()
     };
 

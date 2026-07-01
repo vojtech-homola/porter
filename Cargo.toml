@@ -6,9 +6,14 @@ description = "A Rust desktop GUI application built with egui."
 license = "MIT"
 repository = "https://github.com/vojtech-homola/porter"
 
+[features]
+default = []
+inspection = ["eframe/inspection", "eframe/accesskit"]
+
 [dependencies]
 directories = "6.0"
-eframe = { version = "0.35.0", features = ["inspection"] }
+# eframe = { version = "0.35.0", default-features = false, features = ["default_fonts", "glow"] }
+eframe = { version = "0.35.0", default-features = false, features = ["default_fonts", "glow"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tray-icon = "0.24.1"

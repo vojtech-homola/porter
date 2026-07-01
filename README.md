@@ -19,7 +19,7 @@ egui inspection enabled:
 
 ```powershell
 $env:EGUI_INSPECTION = "1"
-cargo run
+cargo run --features inspection
 ```
 
 ## Project Layout
