@@ -6,6 +6,7 @@ use crate::config::{
     default_config_path, load_config, next_port_id, next_remote_id, save_config, AppConfig,
     PortConfig, RemoteConfig, SshTarget,
 };
+use crate::single_instance::{SingleInstanceGuard, SingleInstanceSignalPump};
 use crate::ssh_config::{load_user_ssh_config, SshHostEntry};
 use crate::tray::{TrayCommand, TrayController, TrayEventPump};
 use crate::tunnel::{TunnelKey, TunnelManager, TunnelSnapshot, TunnelStatus};
@@ -18,6 +19,7 @@ pub struct PorterApp {
     remote_passwords: HashMap<u64, String>,
     tray: Option<TrayController>,
     tray_events: Option<TrayEventPump>,
+    single_instance: Option<SingleInstanceSignalPump>,
     add_dialog: AddRemoteDialog,
     password_prompt: Option<PasswordPrompt>,
     dirty: bool,
@@ -28,7 +30,7 @@ pub struct PorterApp {
 }
 
 impl PorterApp {
-    pub fn new() -> Self {
+    pub fn new(single_instance: Option<SingleInstanceGuard>, ctx: egui::Context) -> Self {
         let config_path = default_config_path();
         let (config, load_warning) = match load_config(&config_path) {
             Ok(config) => (config, None),
@@ -47,6 +49,8 @@ impl PorterApp {
             remote_passwords: HashMap::new(),
             tray: None,
             tray_events: None,
+            single_instance: single_instance
+                .map(|single_instance| single_instance.start_signal_pump(ctx)),
             add_dialog: AddRemoteDialog::default(),
             password_prompt: None,
             dirty: false,
@@ -96,6 +100,12 @@ impl PorterApp {
                 self.tray_error = Some(error);
             }
         }
+    }
+
+    fn show_window(ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 
     fn disable_tray(&mut self) {
@@ -625,15 +635,22 @@ impl eframe::App for PorterApp {
 
         for command in tray_commands {
             match command {
-                TrayCommand::Show => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                }
+                TrayCommand::Show => Self::show_window(ctx),
                 TrayCommand::Exit => {
                     self.shutdown();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
+        }
+
+        if self
+            .single_instance
+            .as_ref()
+            .map(SingleInstanceSignalPump::drain_show_requests)
+            .unwrap_or_default()
+            > 0
+        {
+            Self::show_window(ctx);
         }
 
         if ctx.input(|input| input.viewport().close_requested()) {
