@@ -1,6 +1,6 @@
 [package]
 name = "porter"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "A Rust desktop GUI application built with egui."
 license = "MIT"
