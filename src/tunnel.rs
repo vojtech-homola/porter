@@ -19,6 +19,7 @@ pub struct TunnelKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TunnelStatus {
     Stopped,
+    Connecting,
     Running,
     PasswordRequired(String),
     Error(String),
@@ -69,6 +70,7 @@ impl Default for TunnelState {
 struct RunningTunnel {
     child: Child,
     stderr: Arc<Mutex<String>>,
+    local_port: u16,
 }
 
 impl TunnelManager {
@@ -117,7 +119,7 @@ impl TunnelManager {
         ) {
             Ok(process) => {
                 state.enabled = true;
-                state.status = TunnelStatus::Running;
+                state.status = TunnelStatus::Connecting;
                 state.process = Some(process);
             }
             Err(error) => {
@@ -182,7 +184,14 @@ impl TunnelManager {
                     };
                     changed = true;
                 }
-                Ok(None) => {}
+                Ok(None) => {
+                    if state.status == TunnelStatus::Connecting {
+                        if !is_local_port_available(process.local_port) {
+                            state.status = TunnelStatus::Running;
+                        }
+                        changed = true;
+                    }
+                }
                 Err(error) => {
                     state.enabled = false;
                     state.process = None;
@@ -300,7 +309,11 @@ fn spawn_ssh_tunnel(
         read_stderr_in_background(child_stderr, Arc::clone(&stderr), repaint_ctx);
     }
 
-    Ok(RunningTunnel { child, stderr })
+    Ok(RunningTunnel {
+        child,
+        stderr,
+        local_port,
+    })
 }
 
 fn read_stderr_in_background(

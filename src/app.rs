@@ -268,6 +268,7 @@ impl PorterApp {
         snapshots: &HashMap<TunnelKey, TunnelSnapshot>,
     ) -> RemoteStatus {
         let mut running = 0;
+        let mut connecting = 0;
         let mut errors = 0;
 
         for port in &remote.ports {
@@ -276,16 +277,18 @@ impl PorterApp {
                 port_id: port.id,
             };
             match snapshots.get(&key).map(|snapshot| &snapshot.status) {
+                Some(TunnelStatus::Connecting) => connecting += 1,
                 Some(TunnelStatus::Running) => running += 1,
                 Some(TunnelStatus::PasswordRequired(_)) | Some(TunnelStatus::Error(_)) => errors += 1,
                 _ => {}
             }
         }
 
-        match (running, errors) {
-            (0, 0) => RemoteStatus::Idle,
-            (0, _) => RemoteStatus::Error,
-            (_, 0) => RemoteStatus::Connected,
+        match (running, connecting, errors) {
+            (0, 0, 0) => RemoteStatus::Idle,
+            (_, 0, 0) => RemoteStatus::Connected,
+            (0, _, 0) => RemoteStatus::Connecting,
+            (0, 0, _) => RemoteStatus::Error,
             _ => RemoteStatus::Partial,
         }
     }
@@ -714,6 +717,7 @@ impl Drop for PorterApp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RemoteStatus {
     Idle,
+    Connecting,
     Connected,
     Partial,
     Error,
@@ -723,6 +727,7 @@ impl RemoteStatus {
     fn color(self) -> Color32 {
         match self {
             Self::Idle => Color32::from_gray(120),
+            Self::Connecting => Color32::from_rgb(0, 120, 170),
             Self::Connected => Color32::from_rgb(46, 125, 50),
             Self::Partial => Color32::from_rgb(218, 165, 32),
             Self::Error => Color32::from_rgb(190, 60, 50),
@@ -732,6 +737,7 @@ impl RemoteStatus {
     fn text(self) -> &'static str {
         match self {
             Self::Idle => "idle",
+            Self::Connecting => "connecting",
             Self::Connected => "connected",
             Self::Partial => "partial",
             Self::Error => "error",
@@ -843,8 +849,8 @@ fn show_remote(
 
 const PORT_NUMBER_COLUMN_WIDTH: f32 = 58.0;
 const PORT_ENABLED_COLUMN_WIDTH: f32 = 58.0;
-const PORT_STATUS_COLUMN_WIDTH: f32 = 88.0;
-const PORT_ACTION_COLUMN_WIDTH: f32 = 62.0;
+const PORT_STATUS_COLUMN_WIDTH: f32 = 128.0;
+const PORT_ACTION_COLUMN_WIDTH: f32 = 70.0;
 const PORT_TABLE_SPACING: [f32; 2] = [12.0, 8.0];
 
 fn show_ports_table_header(ui: &mut egui::Ui) {
@@ -1008,6 +1014,7 @@ fn show_tunnel_status_cell(ui: &mut egui::Ui, status: &TunnelStatus, width: f32)
 fn tunnel_status_view(status: &TunnelStatus) -> (Color32, &str, Option<&str>) {
     match status {
         TunnelStatus::Stopped => (Color32::from_gray(130), "stopped", None),
+        TunnelStatus::Connecting => (Color32::from_rgb(0, 120, 170), "connecting", None),
         TunnelStatus::Running => (Color32::from_rgb(46, 125, 50), "running", None),
         TunnelStatus::PasswordRequired(message) => (
             Color32::from_rgb(170, 90, 0),
