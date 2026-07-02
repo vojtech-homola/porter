@@ -23,80 +23,118 @@ fn porter_icon_rgba(size: u32) -> (Vec<u8>, u32, u32) {
     canvas.clear([0, 0, 0, 0]);
 
     let scale = size as f32 / 64.0;
-    canvas.rounded_rect(2.0 * scale, 2.0 * scale, 60.0 * scale, 60.0 * scale, 14.0 * scale, [23, 16, 20, 255]);
+    canvas.rounded_rect(
+        2.0 * scale,
+        2.0 * scale,
+        60.0 * scale,
+        60.0 * scale,
+        14.0 * scale,
+        [122, 23, 58, 255],
+    );
+    canvas.rounded_rect(
+        4.0 * scale,
+        4.0 * scale,
+        56.0 * scale,
+        56.0 * scale,
+        12.0 * scale,
+        [244, 228, 198, 255],
+    );
 
-    canvas.rounded_rect(28.0 * scale, 6.0 * scale, 8.0 * scale, 13.0 * scale, 2.0 * scale, [185, 130, 74, 255]);
-    canvas.rect(27.0 * scale, 10.0 * scale, 10.0 * scale, 8.0 * scale, [35, 22, 27, 255]);
+    canvas.rect(
+        28.0 * scale,
+        6.0 * scale,
+        8.0 * scale,
+        11.0 * scale,
+        [202, 150, 78, 255],
+    );
+    canvas.rect(
+        27.0 * scale,
+        13.0 * scale,
+        10.0 * scale,
+        5.0 * scale,
+        [90, 16, 43, 255],
+    );
 
     canvas.polygon(
         &[
-            (25.0 * scale, 15.0 * scale),
-            (39.0 * scale, 15.0 * scale),
-            (36.0 * scale, 22.0 * scale),
+            (25.0 * scale, 14.0 * scale),
+            (39.0 * scale, 14.0 * scale),
+            (36.0 * scale, 21.0 * scale),
             (36.0 * scale, 27.0 * scale),
-            (45.0 * scale, 35.0 * scale),
-            (45.0 * scale, 54.0 * scale),
+            (45.0 * scale, 36.0 * scale),
+            (45.0 * scale, 53.0 * scale),
             (41.0 * scale, 60.0 * scale),
             (23.0 * scale, 60.0 * scale),
             (19.0 * scale, 54.0 * scale),
-            (19.0 * scale, 35.0 * scale),
+            (19.0 * scale, 36.0 * scale),
             (28.0 * scale, 27.0 * scale),
-            (28.0 * scale, 22.0 * scale),
+            (28.0 * scale, 21.0 * scale),
         ],
-        [79, 16, 40, 255],
+        [90, 16, 43, 255],
     );
 
     canvas.polygon(
         &[
-            (27.0 * scale, 17.0 * scale),
-            (37.0 * scale, 17.0 * scale),
-            (34.0 * scale, 22.0 * scale),
-            (34.0 * scale, 28.0 * scale),
-            (42.0 * scale, 36.0 * scale),
-            (42.0 * scale, 53.0 * scale),
-            (39.0 * scale, 57.0 * scale),
-            (25.0 * scale, 57.0 * scale),
-            (22.0 * scale, 53.0 * scale),
-            (22.0 * scale, 36.0 * scale),
-            (30.0 * scale, 28.0 * scale),
-            (30.0 * scale, 22.0 * scale),
-        ],
-        [111, 20, 53, 255],
-    );
-
-    canvas.polygon(
-        &[
-            (25.0 * scale, 24.0 * scale),
-            (30.0 * scale, 24.0 * scale),
-            (28.0 * scale, 35.0 * scale),
-            (27.0 * scale, 53.0 * scale),
-            (30.0 * scale, 57.0 * scale),
-            (25.0 * scale, 57.0 * scale),
-            (22.0 * scale, 53.0 * scale),
-            (22.0 * scale, 36.0 * scale),
-        ],
-        [141, 27, 67, 140],
-    );
-
-    canvas.polygon(
-        &[
-            (37.0 * scale, 17.0 * scale),
-            (34.0 * scale, 22.0 * scale),
-            (34.0 * scale, 28.0 * scale),
-            (42.0 * scale, 36.0 * scale),
+            (28.0 * scale, 16.0 * scale),
+            (36.0 * scale, 16.0 * scale),
+            (34.0 * scale, 21.0 * scale),
+            (34.0 * scale, 29.0 * scale),
+            (42.0 * scale, 37.0 * scale),
             (42.0 * scale, 52.0 * scale),
             (39.0 * scale, 57.0 * scale),
-            (35.0 * scale, 57.0 * scale),
-            (39.0 * scale, 42.0 * scale),
-            (38.0 * scale, 26.0 * scale),
+            (25.0 * scale, 57.0 * scale),
+            (22.0 * scale, 53.0 * scale),
+            (22.0 * scale, 37.0 * scale),
+            (30.0 * scale, 29.0 * scale),
+            (30.0 * scale, 21.0 * scale),
         ],
-        [42, 11, 24, 150],
+        [155, 35, 80, 255],
     );
 
-    canvas.rounded_rect(22.0 * scale, 36.0 * scale, 20.0 * scale, 14.0 * scale, 2.0 * scale, [241, 223, 189, 255]);
-    canvas.rect(25.0 * scale, 39.0 * scale, 14.0 * scale, 2.0 * scale, [111, 20, 53, 255]);
-    canvas.rect(26.0 * scale, 44.0 * scale, 12.0 * scale, 2.0 * scale, [111, 20, 53, 255]);
-    canvas.rounded_rect(25.0 * scale, 52.0 * scale, 14.0 * scale, 4.0 * scale, 1.5 * scale, [42, 23, 30, 255]);
+    canvas.polygon(
+        &[
+            (27.0 * scale, 28.0 * scale),
+            (32.0 * scale, 27.0 * scale),
+            (29.0 * scale, 37.0 * scale),
+            (28.0 * scale, 52.0 * scale),
+            (30.0 * scale, 56.0 * scale),
+            (27.0 * scale, 56.0 * scale),
+            (25.0 * scale, 51.0 * scale),
+            (25.0 * scale, 37.0 * scale),
+        ],
+        [209, 74, 114, 140],
+    );
+
+    canvas.rounded_rect(
+        22.0 * scale,
+        34.0 * scale,
+        20.0 * scale,
+        16.0 * scale,
+        2.0 * scale,
+        [255, 246, 223, 255],
+    );
+    canvas.rect(
+        26.0 * scale,
+        38.0 * scale,
+        12.0 * scale,
+        3.0 * scale,
+        [122, 23, 58, 255],
+    );
+    canvas.rect(
+        26.0 * scale,
+        44.0 * scale,
+        12.0 * scale,
+        2.0 * scale,
+        [122, 23, 58, 255],
+    );
+    canvas.rounded_rect(
+        27.0 * scale,
+        52.0 * scale,
+        10.0 * scale,
+        4.0 * scale,
+        1.5 * scale,
+        [90, 16, 43, 255],
+    );
 
     (canvas.rgba, size, size)
 }
@@ -123,10 +161,20 @@ impl Canvas {
     }
 
     fn rect(&mut self, x: f32, y: f32, width: f32, height: f32, color: [u8; 4]) {
-        self.shape(color, |px, py| px >= x && px <= x + width && py >= y && py <= y + height);
+        self.shape(color, |px, py| {
+            px >= x && px <= x + width && py >= y && py <= y + height
+        });
     }
 
-    fn rounded_rect(&mut self, x: f32, y: f32, width: f32, height: f32, radius: f32, color: [u8; 4]) {
+    fn rounded_rect(
+        &mut self,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        radius: f32,
+        color: [u8; 4],
+    ) {
         self.shape(color, |px, py| {
             if px < x || px > x + width || py < y || py > y + height {
                 return false;
@@ -169,7 +217,8 @@ impl Canvas {
         for (channel, value) in src.iter().take(3).enumerate() {
             let src_channel = *value as f32 / 255.0;
             let dst_channel = self.rgba[index + channel] as f32 / 255.0;
-            let out = (src_channel * src_alpha + dst_channel * dst_alpha * (1.0 - src_alpha)) / out_alpha;
+            let out =
+                (src_channel * src_alpha + dst_channel * dst_alpha * (1.0 - src_alpha)) / out_alpha;
             self.rgba[index + channel] = (out * 255.0).round() as u8;
         }
         self.rgba[index + 3] = (out_alpha * 255.0).round() as u8;

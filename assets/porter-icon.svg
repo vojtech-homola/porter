@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Porter icon">
-  <rect width="64" height="64" rx="14" fill="#171014"/>
-  <path d="M24 8h16v7l-3 5v5l8 8v21c0 4-3 7-7 7H26c-4 0-7-3-7-7V33l8-8v-5l-3-5V8z" fill="#4f1028"/>
-  <path d="M26 10h12v5l-3 5v7l8 8v18c0 3-2 5-5 5H26c-3 0-5-2-5-5V35l8-8v-7l-3-5v-5z" fill="#6f1435"/>
-  <path d="M28 7h8v10h-8z" fill="#23161b"/>
-  <path d="M29 6h6v5h-6z" fill="#b9824a"/>
-  <path d="M22 36h20v14H22z" fill="#f1dfbd"/>
-  <path d="M25 39h14v2H25z" fill="#6f1435"/>
-  <path d="M26 44h12v2H26z" fill="#6f1435"/>
-  <path d="M25 52h14v3H25z" fill="#2a171e"/>
-  <path d="M27 24c-1 5-4 8-4 12v15c0 3 2 5 5 5h2c-2-5-2-19 1-32h-4z" fill="#8d1b43" opacity="0.55"/>
-  <path d="M38 12v5l-3 5v5l7 8v16c0 3-1 5-4 5h-3c5-11 4-30 3-44z" fill="#2a0b18" opacity="0.45"/>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#7a173a"/>
+  <rect x="4" y="4" width="56" height="56" rx="12" fill="#f4e4c6"/>
+  <path d="M25 14h14l-3 7v6l9 9v17c0 4-3 7-7 7H26c-4 0-7-3-7-7V36l9-9v-6l-3-7z" fill="#5a102b"/>
+  <path d="M28 16h8l-2 5v8l8 8v15c0 3-2 5-5 5H27c-3 0-5-2-5-5V37l8-8v-8l-2-5z" fill="#9b2350"/>
+  <path d="M28 6h8v11h-8z" fill="#ca964e"/>
+  <path d="M27 13h10v5H27z" fill="#5a102b"/>
+  <path d="M22 34h20v16H22z" fill="#fff6df"/>
+  <path d="M26 38h12v3H26z" fill="#7a173a"/>
+  <path d="M26 44h12v2H26z" fill="#7a173a"/>
+  <path d="M27 52h10v4H27z" fill="#5a102b"/>
+  <path d="M27 28l3 1-5 8v14c0 2 1 4 3 5h2c-2-8-1-17 2-29h-5z" fill="#d14a72" opacity="0.55"/>
 </svg>
