@@ -14,14 +14,6 @@ config file.
 cargo run
 ```
 
-To expose the UI tree to an external `egui_mcp` server when one is available, start Porter with
-egui inspection enabled:
-
-```powershell
-$env:EGUI_INSPECTION = "1"
-cargo run --features inspection
-```
-
 ## Project Layout
 
 - `Cargo.toml` - Rust package manifest and dependencies.
