@@ -1,127 +1,86 @@
-use std::sync::{Arc, Mutex};
-use std::thread;
-
 use eframe::egui;
-use tray_icon::menu::{Menu, MenuEvent, MenuItem};
-use tray_icon::{MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent};
-
-use crate::icon;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use std::sync::{Arc, Mutex};
+use tray_icon::{
+    MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent,
+    menu::{Menu, MenuEvent, MenuItem},
+};
+#[derive(Clone, Copy)]
 pub enum TrayCommand {
     Show,
     Exit,
 }
-
-#[derive(Clone)]
-pub struct TrayEventPump {
-    pending_menu_events: Arc<Mutex<Vec<MenuEvent>>>,
-    pending_icon_shows: Arc<Mutex<usize>>,
-}
-
-impl TrayEventPump {
-    pub fn new(ctx: egui::Context) -> Self {
-        let pending_menu_events = Arc::new(Mutex::new(Vec::new()));
-        let pending_icon_shows = Arc::new(Mutex::new(0));
-
-        let worker_menu_events = Arc::clone(&pending_menu_events);
-        let menu_ctx = ctx.clone();
-        thread::spawn(move || {
-            while let Ok(event) = MenuEvent::receiver().recv() {
-                if let Ok(mut pending) = worker_menu_events.lock() {
-                    pending.push(event);
-                }
-                menu_ctx.request_repaint();
-            }
-        });
-
-        let worker_icon_shows = Arc::clone(&pending_icon_shows);
-        thread::spawn(move || {
-            while let Ok(event) = TrayIconEvent::receiver().recv() {
-                if matches!(
-                    event,
-                    TrayIconEvent::DoubleClick {
-                        button: MouseButton::Left,
-                        ..
-                    }
-                ) {
-                    if let Ok(mut pending) = worker_icon_shows.lock() {
-                        *pending += 1;
-                    }
-                    ctx.request_repaint();
-                }
-            }
-        });
-
-        Self {
-            pending_menu_events,
-            pending_icon_shows,
-        }
-    }
-
-    fn drain_menu_events(&self) -> Vec<MenuEvent> {
-        self.pending_menu_events
-            .lock()
-            .map(|mut pending| pending.drain(..).collect())
-            .unwrap_or_default()
-    }
-
-    fn drain_icon_shows(&self) -> usize {
-        self.pending_icon_shows
-            .lock()
-            .map(|mut pending| std::mem::take(&mut *pending))
-            .unwrap_or_default()
-    }
-}
-
 pub struct TrayController {
     _icon: TrayIcon,
-    show_item: MenuItem,
-    exit_item: MenuItem,
-    events: TrayEventPump,
+    pending: Arc<Mutex<Vec<TrayCommand>>>,
 }
-
 impl TrayController {
-    pub fn new(events: TrayEventPump) -> Result<Self, String> {
+    pub fn new(ctx: egui::Context) -> Result<Self, String> {
         let menu = Menu::new();
-        let show_item = MenuItem::new("Show Porter", true, None);
-        let exit_item = MenuItem::new("Exit", true, None);
-        menu.append_items(&[&show_item, &exit_item])
-            .map_err(|error| format!("could not build tray menu: {error}"))?;
-
+        let show = MenuItem::new("Show Porter", true, None);
+        let exit = MenuItem::new("Exit Porter", true, None);
+        menu.append_items(&[&show, &exit])
+            .map_err(|e| e.to_string())?;
         let icon = TrayIconBuilder::new()
             .with_tooltip("Porter")
-            .with_icon(icon::tray_icon()?)
+            .with_icon(crate::icon::tray_icon()?)
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
             .build()
-            .map_err(|error| format!("could not create tray icon: {error}"))?;
-
+            .map_err(|e| e.to_string())?;
+        let pending = Arc::new(Mutex::new(Vec::new()));
+        let queue = pending.clone();
+        let menu_ctx = ctx.clone();
+        let show_id = show.id().clone();
+        let exit_id = exit.id().clone();
+        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+            let command = if event.id() == &show_id {
+                Some(TrayCommand::Show)
+            } else if event.id() == &exit_id {
+                Some(TrayCommand::Exit)
+            } else {
+                None
+            };
+            if let Some(command) = command {
+                if let Ok(mut q) = queue.lock()
+                    && q.len() < 32
+                {
+                    q.push(command);
+                }
+                menu_ctx.request_repaint();
+            }
+        }));
+        let queue = pending.clone();
+        TrayIconEvent::set_event_handler(Some(move |event| {
+            if matches!(
+                event,
+                TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
+                    ..
+                }
+            ) {
+                if let Ok(mut q) = queue.lock()
+                    && q.len() < 32
+                {
+                    q.push(TrayCommand::Show);
+                }
+                ctx.request_repaint();
+            }
+        }));
         Ok(Self {
             _icon: icon,
-            show_item,
-            exit_item,
-            events,
+            pending,
         })
     }
-
     pub fn poll(&self) -> Vec<TrayCommand> {
-        let mut commands: Vec<_> = self
-            .events
-            .drain_menu_events()
-            .into_iter()
-            .filter_map(|event| {
-                if event.id() == self.show_item.id() {
-                    Some(TrayCommand::Show)
-                } else if event.id() == self.exit_item.id() {
-                    Some(TrayCommand::Exit)
-                } else {
-                    None
-                }
-            })
-            .collect();
-
-        commands.extend((0..self.events.drain_icon_shows()).map(|_| TrayCommand::Show));
-        commands
+        self.pending
+            .lock()
+            .map(|mut p| std::mem::take(&mut *p))
+            .unwrap_or_default()
+    }
+}
+impl Drop for TrayController {
+    fn drop(&mut self) {
+        MenuEvent::set_event_handler(None::<fn(MenuEvent)>);
+        TrayIconEvent::set_event_handler(None::<fn(TrayIconEvent)>);
     }
 }

@@ -1,0 +1,1 @@
+{"private":true,"description":"Development-only renderer for checked Porter icon assets","dependencies":{"sharp":"0.35.4"},"scripts":{"generate":"node generate-icons.cjs"}}

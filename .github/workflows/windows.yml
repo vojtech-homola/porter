@@ -1,0 +1,41 @@
+name: Windows validation
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install pinned Rust
+        run: rustup toolchain install 1.98.0 --profile minimal --component rustfmt --component clippy
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Default tests
+        run: cargo test --locked
+      - name: All-feature tests
+        run: cargo test --locked --all-features
+      - name: Strict Clippy
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: Install test SSH server
+        run: python -m pip install -r tools/integration/requirements.txt
+      - name: Build integration driver
+        run: cargo build --locked --bin porter-integration
+      - name: Required disposable SSH integration
+        run: python tools/integration/run.py --driver target/debug/porter-integration.exe
+      - name: Install dependency auditor
+        run: cargo install cargo-audit --version 0.22.2 --locked
+      - name: Audit locked dependencies
+        run: ./tools/audit-windows.ps1
+      - name: Package portable release without inspection
+        run: ./tools/release.ps1
