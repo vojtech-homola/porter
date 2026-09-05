@@ -156,7 +156,7 @@ The release command builds only `porter.exe`, with inspection disabled, and writ
 a versioned Windows x64 ZIP plus SHA-256 checksums under `target/dist`. It does not
 publish, sign, install, or configure automatic startup. Windows CI runs the same gates.
 
-Artwork is generated from `assets/porter-icon.svg`. To regenerate checked-in PNG/ICO
+Artwork is generated from `assets/porter-icon.png`. To regenerate checked-in PNG/ICO
 files, run `npm install --prefix tools/assets`, then
 `node tools/assets/generate-icons.cjs`. The executable embeds its icon and version
 resources using the Windows SDK resource compiler.

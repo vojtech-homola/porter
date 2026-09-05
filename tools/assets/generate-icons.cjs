@@ -6,7 +6,7 @@ const root = path.resolve(__dirname, "../..");
 (async () => {
   const sizes = [16, 32, 48, 64, 128, 256];
   const pngs = await Promise.all(sizes.map(size =>
-    sharp(path.join(root, "assets/porter-icon.svg")).resize(size,size).png().toBuffer()));
+    sharp(path.join(root, "assets/porter-icon.png")).resize(size,size).png().toBuffer()));
   for (const size of [32,64]) fs.writeFileSync(path.join(root,"assets/porter-"+size+".png"),pngs[sizes.indexOf(size)]);
   const header = Buffer.alloc(6 + sizes.length*16);
   header.writeUInt16LE(1,2); header.writeUInt16LE(sizes.length,4);
@@ -20,4 +20,3 @@ const root = path.resolve(__dirname, "../..");
   });
   fs.writeFileSync(path.join(root,"assets/porter.ico"),Buffer.concat([header,...pngs]));
 })().catch(error=>{console.error(error);process.exitCode=1;});
-
