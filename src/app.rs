@@ -1,0 +1,511 @@
+use porter::platform::activation::{SingleInstanceGuard, SingleInstanceSignalPump};
+mod dialogs;
+use crate::{
+    tray::{TrayCommand, TrayController},
+    ui::{self, Action, RemoteEditor},
+};
+use eframe::egui;
+use porter::{
+    auth::{PromptKind, Secret},
+    config::*,
+    ssh_config::{DiscoveryWorker, SshHostEntry},
+    storage::{LoadOutcome, PersistenceState, StorageWorker, StoreCommand, StoreEvent},
+    tunnel::*,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+pub struct PorterApp {
+    config: Option<AppConfig>,
+    storage: StorageWorker,
+    discovery: DiscoveryWorker,
+    entries: Vec<SshHostEntry>,
+    supervisor: TunnelSupervisor,
+    instance: SingleInstanceSignalPump,
+    tray: Option<TrayController>,
+    load_error: Option<String>,
+    discovery_error: Option<String>,
+    action_error: Option<String>,
+    credential_error: Option<String>,
+    tray_error: Option<String>,
+    hidden_to_tray: bool,
+    persistence: PersistenceState,
+    editor: Option<RemoteEditor>,
+    details: Option<TunnelKey>,
+    confirm_remove: Option<RemoteId>,
+    removing: HashSet<RemoteId>,
+    reset_confirm: bool,
+    closing: bool,
+    force_exit: bool,
+    exit_ready: bool,
+    auth_key: Option<(TunnelKey, AttemptId, u64)>,
+    password: String,
+    focus_add_remote: bool,
+}
+impl PorterApp {
+    pub fn new(path: PathBuf, instance: SingleInstanceGuard, ctx: egui::Context) -> Self {
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new({
+            let ctx = ctx.clone();
+            move || ctx.request_repaint()
+        });
+        Self {
+            config: None,
+            storage: StorageWorker::start(path.clone(), wake.clone()),
+            discovery: DiscoveryWorker::new(wake.clone()),
+            entries: vec![],
+            supervisor: TunnelSupervisor::with_backend_for_config(
+                Arc::new(porter::process::NativeProcessBackend),
+                wake,
+                Some(path),
+            ),
+            instance: instance.start_signal_pump(ctx),
+            tray: None,
+            load_error: None,
+            discovery_error: None,
+            action_error: None,
+            credential_error: None,
+            tray_error: None,
+            hidden_to_tray: false,
+            persistence: PersistenceState::default(),
+            editor: None,
+            details: None,
+            confirm_remove: None,
+            removing: HashSet::new(),
+            reset_confirm: false,
+            closing: false,
+            force_exit: false,
+            exit_ready: false,
+            auth_key: None,
+            password: String::new(),
+            focus_add_remote: false,
+        }
+    }
+    fn dirty(&mut self) {
+        self.persistence.edited(Instant::now());
+    }
+    fn send(&mut self, command: SupervisorCommand) {
+        if let Err(e) = self.supervisor.send(command) {
+            self.action_error = Some(e);
+        }
+    }
+    fn save(&mut self) {
+        if self.persistence.saving.is_some()
+            || self.persistence.revision == self.persistence.saved_revision
+            || self.config.is_none()
+        {
+            return;
+        }
+        let command = StoreCommand::Save {
+            revision: self.persistence.revision,
+            config: self.config.clone().unwrap(),
+        };
+        match self.storage.send(command) {
+            Ok(()) => self.persistence.submitted(),
+            Err(e) => {
+                self.persistence.error = Some(e);
+                self.persistence.save_at = None;
+            }
+        }
+    }
+    fn storage_action(&mut self, command: StoreCommand) {
+        if let Err(e) = self.storage.send(command) {
+            self.load_error = Some(e);
+        }
+    }
+    fn show_window(ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+    fn forget_password(&mut self, id: RemoteId) -> bool {
+        self.clear_auth();
+        if let Err(error) = self.supervisor.send(SupervisorCommand::Forget(id)) {
+            self.action_error = Some(error);
+            return false;
+        }
+        if let Some(config) = &mut self.config {
+            let before = config.saved_passwords.len();
+            config
+                .saved_passwords
+                .retain(|saved| saved.identity.remote != id);
+            if config.saved_passwords.len() != before {
+                self.dirty();
+            }
+        }
+        self.credential_error = None;
+        true
+    }
+    fn process_action(&mut self, action: Action, snapshots: &HashMap<TunnelKey, TunnelSnapshot>) {
+        match action {
+            Action::Dirty => self.dirty(),
+            Action::Start(key) => {
+                if self.closing || self.removing.contains(&key.remote_id) {
+                    return;
+                }
+                if let Some(c) = &self.config
+                    && let Some(r) = c.remotes.iter().find(|r| r.id == key.remote_id)
+                    && let Some(p) = r.ports.iter().find(|p| p.id == key.port_id)
+                {
+                    self.send(SupervisorCommand::Start(StartSpec::new(r, p)));
+                }
+            }
+            Action::Stop(key) => {
+                self.clear_auth();
+                self.send(SupervisorCommand::Stop { key, remove: false });
+            }
+            Action::Forget(id) => {
+                self.forget_password(id);
+            }
+            Action::AddPort(id) => {
+                let result = self
+                    .config
+                    .as_mut()
+                    .and_then(|c| c.remotes.iter_mut().find(|r| r.id == id))
+                    .map(|r| {
+                        let id = r.allocate_port()?;
+                        r.ports.push(PortConfig::new(id));
+                        r.expanded = true;
+                        Ok::<(), String>(())
+                    });
+                match result {
+                    Some(Ok(())) => self.dirty(),
+                    Some(Err(e)) => self.action_error = Some(e),
+                    None => {}
+                }
+            }
+            Action::Edit(id) => {
+                if snapshots.iter().any(|(k, s)| k.remote_id == id && s.active) {
+                    return;
+                }
+                self.editor = self
+                    .config
+                    .as_ref()
+                    .and_then(|c| c.remotes.iter().find(|r| r.id == id))
+                    .map(RemoteEditor::from_remote);
+            }
+            Action::RemovePort(key) => {
+                if snapshots.get(&key).is_some_and(|s| s.active) {
+                    return;
+                }
+                self.clear_auth();
+                self.send(SupervisorCommand::Stop { key, remove: true });
+                if let Some(r) = self
+                    .config
+                    .as_mut()
+                    .and_then(|c| c.remotes.iter_mut().find(|r| r.id == key.remote_id))
+                {
+                    r.ports.retain(|p| p.id != key.port_id);
+                    self.dirty();
+                }
+            }
+            Action::RemoveRemote(id) => {
+                if snapshots.iter().any(|(k, s)| k.remote_id == id && s.active) {
+                    self.confirm_remove = Some(id);
+                } else {
+                    self.remove_remote(id);
+                }
+            }
+            Action::Details(key) => self.details = Some(key),
+        }
+    }
+    fn remove_remote(&mut self, id: RemoteId) {
+        if !self.forget_password(id) {
+            return;
+        }
+        if let Some(c) = &self.config {
+            let keys: Vec<_> = c
+                .remotes
+                .iter()
+                .filter(|r| r.id == id)
+                .flat_map(|r| {
+                    r.ports.iter().map(move |p| TunnelKey {
+                        remote_id: id,
+                        port_id: p.id,
+                    })
+                })
+                .collect();
+            for key in keys {
+                self.send(SupervisorCommand::Stop { key, remove: true });
+            }
+        }
+        self.removing.insert(id);
+    }
+    fn clear_auth(&mut self) {
+        drop(Secret::take(&mut self.password));
+        self.auth_key = None;
+    }
+}
+impl eframe::App for PorterApp {
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if self.exit_ready {
+            return;
+        }
+        for event in self.storage.events() {
+            match event {
+                StoreEvent::Loaded(outcome) => match outcome {
+                    LoadOutcome::Missing(c) | LoadOutcome::Loaded(c) => {
+                        if let Err(error) = self
+                            .supervisor
+                            .send(SupervisorCommand::LoadPasswords(c.saved_passwords.clone()))
+                        {
+                            self.credential_error = Some(error);
+                        }
+                        self.config = Some(c);
+                        self.load_error = None;
+                        self.persistence = PersistenceState::default();
+                    }
+                    LoadOutcome::RecoveryRequired(e) => {
+                        self.config = None;
+                        self.load_error = Some(e);
+                    }
+                },
+                StoreEvent::Saved { revision, result } => {
+                    self.persistence.acknowledge(revision, result)
+                }
+            }
+        }
+
+        if let Some(mut update) = self.supervisor.take_credential_update() {
+            self.credential_error = update.error;
+            if let Some(config) = &mut self.config {
+                update.passwords.retain(|saved| {
+                    !self.removing.contains(&saved.identity.remote)
+                        && config.remotes.iter().any(|r| {
+                            r.id == saved.identity.remote && r.target == saved.identity.target
+                        })
+                });
+                if config.saved_passwords != update.passwords {
+                    config.saved_passwords = update.passwords;
+                    self.dirty();
+                }
+            }
+        }
+
+        for result in self.discovery.results() {
+            match result {
+                Ok(entries) => {
+                    self.entries = entries;
+                    self.discovery_error = None;
+                }
+                Err(e) => self.discovery_error = Some(e),
+            }
+        }
+        let tray_requested = self
+            .config
+            .as_ref()
+            .is_some_and(|c| c.settings.minimize_to_tray);
+        if tray_requested && self.tray.is_none() && self.tray_error.is_none() {
+            match TrayController::new(ctx.clone()) {
+                Ok(t) => self.tray = Some(t),
+                Err(e) => self.tray_error = Some(e),
+            }
+        }
+        if !tray_requested {
+            self.tray = None;
+        }
+        let commands = self.tray.as_ref().map(|t| t.poll()).unwrap_or_default();
+        for command in commands {
+            match command {
+                TrayCommand::Show => {
+                    self.hidden_to_tray = false;
+                    Self::show_window(ctx);
+                }
+                TrayCommand::Exit => self.closing = true,
+                #[cfg(target_os = "linux")]
+                TrayCommand::Available => self.tray_error = None,
+                #[cfg(target_os = "linux")]
+                TrayCommand::Unavailable => {
+                    self.tray_error = Some("GNOME tray is unavailable. Enable Ubuntu AppIndicators before using Close to tray.".into());
+                    if self.hidden_to_tray {
+                        Self::show_window(ctx);
+                        self.hidden_to_tray = false;
+                    }
+                }
+            }
+        }
+        if self.instance.drain_show_requests() > 0 {
+            self.hidden_to_tray = false;
+            Self::show_window(ctx);
+        }
+        if ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if tray_requested && !self.closing {
+                if self.tray.as_ref().is_some_and(|tray| tray.available()) {
+                    self.hidden_to_tray = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                } else {
+                    #[cfg(windows)]
+                    {
+                        self.closing = true;
+                    }
+                    #[cfg(target_os = "linux")]
+                    {
+                        self.tray_error = Some(
+                            "The tray is not available. Disable Close to tray to exit Porter."
+                                .into(),
+                        );
+                    }
+                }
+            } else {
+                self.closing = true;
+            }
+        }
+        let snapshots = self.supervisor.snapshots();
+        let finished: Vec<_> = self
+            .removing
+            .iter()
+            .copied()
+            .filter(|id| {
+                !snapshots
+                    .iter()
+                    .any(|(k, s)| k.remote_id == *id && s.active)
+            })
+            .collect();
+        for id in finished {
+            if let Some(c) = &mut self.config {
+                c.remotes.retain(|r| r.id != id);
+            }
+            self.removing.remove(&id);
+            self.focus_add_remote = true;
+            self.dirty();
+        }
+        if self
+            .persistence
+            .save_at
+            .is_some_and(|at| Instant::now() >= at)
+            && self.persistence.saving.is_none()
+        {
+            self.save();
+        }
+        if let Some(at) = self.persistence.save_at {
+            ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
+        }
+        if self.closing {
+            for (key, s) in &snapshots {
+                if s.active {
+                    self.send(SupervisorCommand::Stop {
+                        key: *key,
+                        remove: false,
+                    });
+                }
+            }
+            if self.persistence.error.is_none() && !self.force_exit {
+                self.save();
+            }
+            if snapshots.values().all(|s| !s.active)
+                && !self.supervisor.credentials_pending()
+                && (self.persistence.can_exit()
+                    || self.force_exit && self.persistence.saving.is_none())
+            {
+                self.exit_ready = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(100));
+            }
+        }
+    }
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        let snapshots = self.supervisor.snapshots();
+        egui::CentralPanel::default()
+            .frame(egui::Frame::central_panel(ui.style()).inner_margin(16))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.heading("Porter")
+                        .on_hover_text(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                    let add_remote = ui.add_enabled(
+                        self.config.is_some() && !self.closing,
+                        egui::Button::new("Add remote"),
+                    );
+                    if self.focus_add_remote {
+                        add_remote.request_focus();
+                        self.focus_add_remote = false;
+                    }
+                    if add_remote.clicked() {
+                        self.editor = Some(RemoteEditor::default());
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.menu_button("Settings", |ui| {
+                            if ui.button("Refresh SSH config").clicked() {
+                                self.discovery.refresh();
+                                ui.close();
+                            }
+                            if let Some(c) = &mut self.config
+                                && ui
+                                    .checkbox(&mut c.settings.minimize_to_tray, "Close to tray")
+                                    .changed()
+                            {
+                                self.tray_error = None;
+                                self.dirty();
+                            }
+                        });
+                        if self.persistence.saving.is_some() {
+                            ui.weak("Saving…");
+                        } else if self.persistence.revision != self.persistence.saved_revision {
+                            ui.weak("Unsaved changes");
+                        }
+                    });
+                });
+                if self.config.is_none() {
+                    if let Some(error) = self.load_error.clone() {
+                        ui.colored_label(
+                        ui::error_color(ui),
+                        "Configuration recovery required. Writes and tunnel starts are blocked.",
+                    );
+                        ui.label(error);
+                        ui.horizontal(|ui| {
+                            if ui.button("Retry loading").clicked() {
+                                self.storage_action(StoreCommand::Load);
+                            }
+                            if ui.button("Restore validated backup").clicked() {
+                                self.storage_action(StoreCommand::Restore);
+                            }
+                            if ui.button("Reset configuration").clicked() {
+                                self.reset_confirm = true;
+                            }
+                        });
+                    } else {
+                        ui.spinner();
+                        ui.label("Loading configuration…");
+                    }
+                }
+                for message in [
+                    &self.discovery_error,
+                    &self.persistence.error,
+                    &self.action_error,
+                    &self.credential_error,
+                    &self.tray_error,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    ui.colored_label(ui::error_color(ui), message);
+                }
+                if self.persistence.error.is_some() && ui.button("Retry save").clicked() {
+                    self.persistence.error = None;
+                    self.save();
+                }
+                ui.separator();
+                let mut actions = vec![];
+                ui.add_enabled_ui(!self.closing, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        if let Some(c) = &mut self.config {
+                            actions = ui::remote_rows(ui, c, &snapshots);
+                        }
+                    });
+                });
+                for action in actions {
+                    self.process_action(action, &snapshots);
+                }
+            });
+        self.dialogs(ui.ctx(), &snapshots);
+    }
+}
+impl Drop for PorterApp {
+    fn drop(&mut self) {
+        self.clear_auth();
+        let _ = self.supervisor.send(SupervisorCommand::Shutdown);
+    }
+}

@@ -1,0 +1,3 @@
+[mcp_servers.egui]
+command = 'egui-mcp.exe'
+args = []

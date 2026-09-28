@@ -1,0 +1,410 @@
+//! Persisted data and validation. Passwords enter the state as ciphertext or keyring references.
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
+use std::{collections::HashSet, fmt, net::IpAddr, num::NonZeroU64, path::PathBuf};
+
+pub const SCHEMA_VERSION: u32 = 1;
+
+macro_rules! id_type {
+    ($name:ident) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(NonZeroU64);
+        impl $name {
+            pub fn new(value: u64) -> Result<Self, String> {
+                NonZeroU64::new(value)
+                    .map(Self)
+                    .ok_or_else(|| concat!(stringify!($name), " must be nonzero").into())
+            }
+            pub fn get(self) -> u64 {
+                self.0.get()
+            }
+        }
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+    };
+}
+id_type!(RemoteId);
+id_type!(PortId);
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AppConfig {
+    pub schema_version: u32,
+    pub next_remote_id: u64,
+    #[serde(default)]
+    pub remotes: Vec<RemoteConfig>,
+    #[serde(default)]
+    pub settings: AppSettings,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved_passwords: Vec<crate::credentials::SavedPassword>,
+}
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            next_remote_id: 1,
+            remotes: vec![],
+            settings: AppSettings::default(),
+            saved_passwords: vec![],
+        }
+    }
+}
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct AppSettings {
+    pub minimize_to_tray: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RemoteConfig {
+    pub id: RemoteId,
+    #[serde(default)]
+    pub label: Option<String>,
+    pub target: SshTarget,
+    #[serde(default = "yes")]
+    pub expanded: bool,
+    pub next_port_id: u64,
+    #[serde(default)]
+    pub ports: Vec<PortConfig>,
+}
+fn yes() -> bool {
+    true
+}
+
+impl RemoteConfig {
+    pub fn display_name(&self) -> String {
+        self.label
+            .as_ref()
+            .filter(|s| !s.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| self.target.display_name())
+    }
+    pub fn allocate_port(&mut self) -> Result<PortId, String> {
+        let id = PortId::new(self.next_port_id)?;
+        self.next_port_id = self
+            .next_port_id
+            .checked_add(1)
+            .ok_or("Port ID space exhausted")?;
+        Ok(id)
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PortConfig {
+    pub id: PortId,
+    #[serde(default)]
+    pub label: Option<String>,
+    pub remote_port: u16,
+    pub local_port: u16,
+    #[serde(default)]
+    pub auto_reconnect: bool,
+}
+impl PortConfig {
+    pub fn new(id: PortId) -> Self {
+        Self {
+            id,
+            label: None,
+            remote_port: 8080,
+            local_port: 8080,
+            auto_reconnect: false,
+        }
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        if self.remote_port == 0 || self.local_port == 0 {
+            return Err("Ports must be between 1 and 65535".into());
+        }
+        Ok(())
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SshTarget {
+    Custom {
+        host: String,
+        username: Option<String>,
+        port: Option<u16>,
+    },
+    Config {
+        alias: String,
+        host_name: Option<String>,
+    },
+}
+impl SshTarget {
+    pub fn display_name(&self) -> String {
+        match self {
+            Self::Custom { host, .. } => host.clone(),
+            Self::Config { alias, .. } => alias.clone(),
+        }
+    }
+    pub fn hint(&self) -> String {
+        match self {
+            Self::Custom {
+                host,
+                username,
+                port,
+            } => format!(
+                "{}{}:{}",
+                username
+                    .as_ref()
+                    .map(|u| format!("{u}@"))
+                    .unwrap_or_default(),
+                host,
+                port.unwrap_or(22)
+            ),
+            Self::Config { alias, .. } => format!("SSH alias: {alias}"),
+        }
+    }
+    pub fn destination(&self) -> &str {
+        match self {
+            Self::Custom { host, .. } => host,
+            Self::Config { alias, .. } => alias,
+        }
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        validate_destination(self.destination())?;
+        if let Self::Custom { username, port, .. } = self {
+            if *port == Some(0) {
+                return Err("SSH port must be between 1 and 65535".into());
+            }
+            if let Some(user) = username {
+                validate_username(user)?;
+            }
+        }
+        Ok(())
+    }
+}
+pub fn validate_destination(value: &str) -> Result<(), String> {
+    if value.is_empty()
+        || value.len() > 255
+        || value.starts_with('-')
+        || value.chars().any(|c| {
+            c.is_control()
+                || c.is_whitespace()
+                || matches!(c, '@' | '/' | '\\' | '%' | '"' | '\'' | '=')
+        })
+    {
+        return Err("Enter a hostname, IP address, or SSH alias; put username and port in their separate fields".into());
+    }
+    if value.contains(':') {
+        if value.parse::<IpAddr>().is_err() {
+            return Err("Use an unbracketed IPv6 address; enter the SSH port separately".into());
+        }
+    } else if !value
+        .chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
+        return Err("Invalid hostname or SSH alias".into());
+    }
+    Ok(())
+}
+pub fn validate_username(value: &str) -> Result<(), String> {
+    if value.is_empty()
+        || value.starts_with('-')
+        || value.chars().any(|c| {
+            c.is_control() || c.is_whitespace() || matches!(c, '@' | '"' | '\'' | '=' | '/')
+        })
+    {
+        return Err("Invalid SSH username".into());
+    }
+    Ok(())
+}
+impl AppConfig {
+    pub fn allocate_remote(&mut self) -> Result<RemoteId, String> {
+        let id = RemoteId::new(self.next_remote_id)?;
+        self.next_remote_id = self
+            .next_remote_id
+            .checked_add(1)
+            .ok_or("Remote ID space exhausted")?;
+        Ok(id)
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        if self.schema_version != SCHEMA_VERSION {
+            return Err(format!(
+                "Unsupported configuration version {}",
+                self.schema_version
+            ));
+        }
+        let mut remotes = HashSet::new();
+        let mut max_remote = 0;
+        for remote in &self.remotes {
+            if !remotes.insert(remote.id) {
+                return Err(format!("Duplicate remote ID {}", remote.id));
+            }
+            max_remote = max_remote.max(remote.id.get());
+            remote.target.validate()?;
+            let mut ports = HashSet::new();
+            let mut max_port = 0;
+            for port in &remote.ports {
+                port.validate()?;
+                if !ports.insert(port.id) {
+                    return Err(format!("Duplicate port ID {} in {}", port.id, remote.id));
+                }
+                max_port = max_port.max(port.id.get());
+            }
+            if remote.next_port_id <= max_port {
+                return Err(format!("Invalid port allocation counter in {}", remote.id));
+            }
+        }
+        if self.next_remote_id <= max_remote {
+            return Err("Invalid remote allocation counter".into());
+        }
+        let mut identities = HashSet::new();
+        for saved in &self.saved_passwords {
+            let key = &saved.identity;
+            if !self
+                .remotes
+                .iter()
+                .any(|r| r.id == key.remote && r.target == key.target)
+                || !identities.insert(key)
+                || (saved.windows_dpapi.is_empty() == saved.linux_secret_service.is_none())
+                || saved.windows_dpapi.len() > 65536
+                || saved
+                    .linux_secret_service
+                    .as_ref()
+                    .is_some_and(|id| id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()))
+                || key.endpoint.port == 0
+            {
+                return Err("Invalid saved password identity or encrypted data".into());
+            }
+            validate_destination(&key.endpoint.host)?;
+            validate_username(&key.endpoint.user)?;
+        }
+        Ok(())
+    }
+}
+/// Legacy migration is performed in memory. The store preserves original bytes before saving.
+pub fn decode(bytes: &[u8]) -> Result<(AppConfig, bool), String> {
+    let mut value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|e| format!("Invalid JSON: {e}"))?;
+    let object = value
+        .as_object_mut()
+        .ok_or("Configuration must be a JSON object")?;
+    let legacy = !object.contains_key("schema_version");
+    if legacy {
+        let remotes = object
+            .entry("remotes")
+            .or_insert(serde_json::json!([]))
+            .as_array_mut()
+            .ok_or("remotes must be an array")?;
+        let mut max_remote = 0;
+        for remote in remotes {
+            let obj = remote.as_object_mut().ok_or("Invalid remote")?;
+            let id = obj
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .filter(|v| *v > 0)
+                .ok_or("Remote identity is missing or invalid")?;
+            max_remote = max_remote.max(id);
+            let ports = obj
+                .entry("ports")
+                .or_insert(serde_json::json!([]))
+                .as_array_mut()
+                .ok_or("ports must be an array")?;
+            let mut max_port = 0;
+            for port in ports {
+                let id = port
+                    .get("id")
+                    .and_then(|v| v.as_u64())
+                    .filter(|v| *v > 0)
+                    .ok_or("Port identity is missing or invalid")?;
+                max_port = max_port.max(id);
+            }
+            obj.insert(
+                "next_port_id".into(),
+                serde_json::json!(max_port.checked_add(1).ok_or("Port ID space exhausted")?),
+            );
+        }
+        object.insert("schema_version".into(), SCHEMA_VERSION.into());
+        object.insert(
+            "next_remote_id".into(),
+            max_remote
+                .checked_add(1)
+                .ok_or("Remote ID space exhausted")?
+                .into(),
+        );
+    }
+    let config: AppConfig =
+        serde_json::from_value(value).map_err(|e| format!("Invalid configuration: {e}"))?;
+    config.validate()?;
+    Ok((config, legacy))
+}
+pub fn default_config_path() -> Result<PathBuf, String> {
+    ProjectDirs::from("dev", "Porter", "Porter")
+        .map(|d| d.config_dir().join("config.json"))
+        .ok_or_else(|| "Cannot locate the Porter user configuration directory. Startup is blocked; use --config only for an explicitly selected configuration.".into())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const LEGACY: &str = r#"{"remotes":[{"id":7,"target":{"kind":"custom","host":"example.com","username":null,"port":22},"ports":[{"id":9,"remote_port":80,"local_port":8080}]}]}"#;
+    #[test]
+    fn migration_preserves_data_and_allocates_above_history() {
+        let (mut c, legacy) = decode(LEGACY.as_bytes()).unwrap();
+        assert!(legacy);
+        assert_eq!(c.allocate_remote().unwrap().get(), 8);
+        let r = &mut c.remotes[0];
+        assert_eq!(r.allocate_port().unwrap().get(), 10);
+        r.ports.clear();
+        assert_eq!(r.allocate_port().unwrap().get(), 11);
+        assert!(r.expanded);
+        assert!(!r.ports.iter().any(|p| p.auto_reconnect));
+    }
+    #[test]
+    fn invalid_data_never_becomes_executable() {
+        for input in [
+            LEGACY.replace("\"id\":9", "\"id\":0"),
+            LEGACY.replace("\"local_port\":8080", "\"local_port\":0"),
+            LEGACY.replace("example.com", "-V"),
+            LEGACY.replace("\"id\":7,", ""),
+            LEGACY.replace("\"id\":7", "\"id\":18446744073709551615"),
+        ] {
+            assert!(decode(input.as_bytes()).is_err(), "{input}");
+        }
+    }
+    #[test]
+    fn duplicate_ids_are_rejected() {
+        let (mut c, _) = decode(LEGACY.as_bytes()).unwrap();
+        c.remotes.push(c.remotes[0].clone());
+        assert!(c.validate().is_err());
+        c.remotes.pop();
+        let port = c.remotes[0].ports[0].clone();
+        c.remotes[0].ports.push(port);
+        assert!(c.validate().is_err());
+    }
+    #[test]
+    fn future_schema_is_rejected() {
+        assert!(decode(br#"{"schema_version":99,"next_remote_id":1}"#).is_err());
+    }
+    #[test]
+    fn targets_are_not_ssh_options_or_combined_fields() {
+        for v in [
+            "-V",
+            "u@host",
+            "host:22",
+            "ssh://host",
+            "host\nfoo",
+            "[::1]",
+        ] {
+            assert!(validate_destination(v).is_err());
+        }
+        for v in [
+            "::1",
+            "2001:db8::1",
+            "example.com",
+            "work_machine",
+            "127.0.0.1",
+        ] {
+            assert!(validate_destination(v).is_ok());
+        }
+    }
+    #[test]
+    fn counter_exhaustion_is_reported() {
+        let mut c = AppConfig {
+            next_remote_id: u64::MAX,
+            ..Default::default()
+        };
+        assert!(c.allocate_remote().is_err());
+    }
+}

@@ -1,0 +1,11 @@
+/target/
+__pycache__/
+*.py[cod]
+
+# Editor and OS noise
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

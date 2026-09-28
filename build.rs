@@ -1,0 +1,47 @@
+use std::{env, path::PathBuf, process::Command};
+fn main() {
+    println!("cargo:rerun-if-changed=assets/porter.ico");
+    println!("cargo:rerun-if-changed=assets/porter.rc");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("porter.res");
+    let mut candidates = vec![];
+    if let Some(sdk) = env::var_os("WindowsSdkDir") {
+        let bin = PathBuf::from(sdk).join("bin");
+        add_candidates(&bin, &mut candidates);
+    }
+    if let Some(program_files) = env::var_os("ProgramFiles(x86)") {
+        add_candidates(
+            &PathBuf::from(program_files).join("Windows Kits/10/bin"),
+            &mut candidates,
+        );
+    }
+    let compiler = candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("rc.exe"));
+    let status = Command::new(compiler)
+        .current_dir("assets")
+        .arg("/nologo")
+        .arg(format!("/fo{}", out.display()))
+        .arg("porter.rc")
+        .status()
+        .expect("Windows SDK resource compiler (rc.exe) is required");
+    assert!(
+        status.success(),
+        "Failed to compile Porter executable resources"
+    );
+    println!("cargo:rustc-link-arg-bin=porter={}", out.display());
+}
+fn add_candidates(bin: &std::path::Path, candidates: &mut Vec<PathBuf>) {
+    let mut versions: Vec<_> = std::fs::read_dir(bin)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .collect();
+    versions.sort();
+    versions.reverse();
+    candidates.extend(versions.into_iter().map(|p| p.join("x64/rc.exe")));
+}
