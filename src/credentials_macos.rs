@@ -2,7 +2,7 @@ use super::{CredentialKey, CredentialState, SavedPassword};
 use crate::{
     auth::Secret,
     config::RemoteId,
-    platform::linux::keyring::{Completion, Job, Operation, Value, Worker},
+    platform::macos::keychain::{Completion, Job, Operation, Value, Worker},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -25,7 +25,7 @@ impl CredentialCache {
     pub fn for_config(path: Option<&Path>) -> Self {
         let mut cache = Self::default();
         if let Some(path) = path {
-            match crate::platform::linux::namespace(path) {
+            match crate::platform::macos::namespace(path) {
                 Ok(scope) => cache.worker = Some(Worker::start(scope)),
                 Err(e) => cache.state.error = Some(format!("Cannot scope saved passwords: {e}")),
             }
@@ -63,7 +63,7 @@ impl CredentialCache {
         self.state.passwords = passwords;
         for saved in self.state.passwords.clone() {
             let revision = self.revision(&saved.identity);
-            if let Some(reference) = saved.linux_secret_service {
+            if let Some(reference) = saved.macos_keychain {
                 if self.worker.is_some() {
                     self.loads.insert((saved.identity.clone(), revision));
                     self.submit(Job {
@@ -78,7 +78,7 @@ impl CredentialCache {
                     );
                 }
             } else {
-                self.state.error = Some("This password belongs to a Windows account. Enter it again to save it in GNOME Keyring.".into());
+                self.state.error = Some("This password belongs to a Windows account. Enter it again to save it in macOS Keychain.".into());
             }
         }
     }
@@ -134,7 +134,7 @@ impl CredentialCache {
             .passwords
             .iter()
             .filter(|p| &p.identity == key)
-            .filter_map(|p| p.linux_secret_service.clone())
+            .filter_map(|p| p.macos_keychain.clone())
             .collect();
         self.state.passwords.retain(|p| &p.identity != key);
         if let Some(reference) = self.saves.remove(key) {
@@ -199,7 +199,7 @@ impl CredentialCache {
             if let Err(error) = result {
                 self.deletions.push((key, reference));
                 self.state.error = Some(format!(
-                    "Password reference forgotten, but keyring deletion failed: {error}. Use Forget password again after unlocking, or delete the Porter entry in Passwords and Keys."
+                    "Password reference forgotten, but Keychain deletion failed: {error}. Use Forget password again after unlocking, or delete the Porter entry in Keychain Access."
                 ));
             }
             return;
@@ -217,7 +217,7 @@ impl CredentialCache {
                 self.state.passwords.push(SavedPassword {
                     identity: key,
                     windows_dpapi: vec![],
-                    linux_secret_service: Some(reference),
+                    macos_keychain: Some(reference),
                 });
                 if self.deletions.is_empty() {
                     self.state.error = None;
@@ -277,7 +277,7 @@ mod tests {
         assert!(cache.state.passwords.is_empty());
     }
     #[test]
-    fn unavailable_keyring_keeps_only_the_session_password() {
+    fn unavailable_keychain_keeps_only_the_session_password() {
         let mut cache = CredentialCache::default();
         cache.insert(key(), Secret::from_bytes(b"  secret  ".to_vec()));
         assert_eq!(cache.get(&key()).unwrap().bytes(), b"  secret  ");

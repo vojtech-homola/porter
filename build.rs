@@ -2,8 +2,10 @@ use std::{env, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=assets/porter.ico");
     println!("cargo:rerun-if-changed=assets/porter.rc");
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
-        return;
+    match env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("macos") => return,
+        Ok("windows") => {}
+        _ => panic!("Porter supports Windows and macOS only"),
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("porter.res");
     let mut candidates = vec![];

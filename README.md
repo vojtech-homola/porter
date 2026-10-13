@@ -1,21 +1,19 @@
 # Porter
 
-Porter manages SSH local port forwards on Windows x64 and Ubuntu 26.04 x86_64 with
-GNOME. It uses Rust, egui, and the system OpenSSH client. Ubuntu runs Porter through
-XWayland in the default Wayland session. Windows has a portable ZIP release; Ubuntu
-builds from source.
+Porter manages SSH local port forwards on Windows x64 and macOS. It uses Rust, egui,
+and the system OpenSSH client. Windows has a portable ZIP release; macOS builds from
+source with the commands below.
 
 ## Install and connect
-
-On Ubuntu, follow the build instructions below. Run `porter` from your GNOME session.
-Keep the Ubuntu AppIndicators extension enabled for **Close to tray**; Porter stays
-visible if no working tray is available and reappears if the tray disappears.
-
 
 Extract the portable ZIP and run `porter.exe`. Install the Windows **OpenSSH Client**
 optional feature first; `ssh -V` in PowerShell should report OpenSSH. Porter prefers
 `%SystemRoot%\System32\OpenSSH\ssh.exe`, then searches absolute PATH directories.
 It does not search the working directory. Windows OpenSSH 9.5 is the tested client.
+
+On macOS, run `porter` after building or installing it with **deploy_mac**. Porter
+prefers the built-in `/usr/bin/ssh`. **Close to tray** uses the macOS menu bar;
+click the Porter icon for **Show Porter** and **Exit Porter**.
 
 1. Choose **Add remote**, then enter an SSH alias or a custom host and username.
 2. Add a port. **Remote port** is the service on the SSH server's `127.0.0.1`;
@@ -49,24 +47,20 @@ the Windows `ssh-agent` service is a separate administrator task. Porter does no
 change service settings. Unencrypted IdentityFile keys are also supported by SSH.
 
 Passwords are requested inside Porter for both custom hosts and aliases and saved
-automatically. Windows keeps DPAPI ciphertext in `saved_passwords`, in the existing
-schema-1 format. Ubuntu keeps passwords in GNOME Keyring through Secret Service;
-configuration contains opaque references scoped to that configuration path, remote,
-target, and resolved host/user/port. Passwords are account-specific and are not
-transferred between platforms. Moving an Ubuntu configuration requires re-entering
-its passwords. If the keyring is locked, missing, or unavailable, unlock the login
-keyring in **Passwords and Keys** and retry; an entered password still works for the
-current session. Keyring operations do not block tunnel supervision or Stop.
+automatically. Windows keeps account-specific DPAPI ciphertext in `saved_passwords`.
+macOS uses the login Keychain; configuration stores opaque references bound to the
+configuration path, remote, target, and resolved endpoint. Unlock the login Keychain
+and allow Porter access when macOS asks. Keychain operations run separately from
+tunnel supervision. Moving a macOS configuration requires re-entering passwords.
 Leading and trailing spaces are preserved. Plaintext passwords never enter saved
-configuration or child environment variables. They travel through a current-user-only local
-named pipe on Windows or private Unix socket on Linux, with a random attempt token
+configuration or child environment variables. They travel through a current-user-only
+named pipe on Windows or a private Unix socket on macOS, with a random attempt token
 and helper-process identity verification.
 Use **Forget password** to remove the saved password and its memory cache.
 Changing/removing a target clears its passwords too; editing a display label keeps
 them. Stop cancels a pending prompt while preserving an already accepted password.
 Existing Windows configuration backups may retain older encrypted password entries.
-On Ubuntu, Forget also deletes the corresponding keyring entry; deletion failures
-are shown so the entry can be removed through Passwords and Keys.
+On macOS, Forget also removes the Keychain entry; deletion failures are shown.
 
 Only one password is submitted per invocation. A wrong password removes the saved
 credential, stops automatic retries, and requires explicit Retry. Multi-step keyboard-interactive/MFA and private
@@ -117,12 +111,11 @@ status and output EOF, with a two-second post-termination drain limit.
 
 Porter uses the user configuration directory selected by `directories::ProjectDirs`
 for `dev`, `Porter`, `Porter`: normally `%APPDATA%\Porter\Porter\config\config.json`
-on Windows and `$XDG_CONFIG_HOME/porter/config.json` (default
-`~/.config/porter/config.json`) on Ubuntu.
+on Windows or `~/Library/Application Support/dev.Porter.Porter/config.json` on macOS.
 The recovery error shows the actual path. For an isolated instance, use
 `porter.exe --config C:\path\to\isolated-config.json` or
 `porter --config /path/to/isolated-config.json`. Each configuration has independent
-activation and a writer lock. Linux activation uses `$XDG_RUNTIME_DIR/porter`.
+activation and a writer lock.
 
 Schema 1 preserves valid legacy targets, labels, ports, IDs, and tray preferences.
 The first migrated save retains an immutable `config.json.pre-v1.bak`. IDs have
@@ -135,11 +128,9 @@ make another edit to schedule a new attempt. Normal exit flushes the latest revi
 a failure offers Retry, Keep Porter open, or explicit Exit without saving.
 
 An exclusive `.lock` sidecar prevents concurrent writers independently of window
-activation. Saves flush a same-directory temporary file and use Windows atomic
-replacement, keeping the preceding saved version in `.bak`. Linux flushes a temporary
-backup, replaces `.bak`, then renames the flushed new configuration over the primary
-file, syncing the directory between stages. Porter creates its directories with
-mode `0700` and configuration, backup, temporary, and lock files with mode `0600`.
+activation. Saves flush a same-directory temporary file and atomically replace the
+configuration, keeping the preceding saved version in `.bak`. macOS uses owner-only
+directories and files and syncs the directory after replacing backups and configuration.
 Replacement errors retain
 temporary files and recovery artifacts. Never delete these while diagnosing a failed save.
 
@@ -152,37 +143,37 @@ No configuration writes occur from destructors or after a failed load.
 
 ## Build and test
 
-`rust-toolchain.toml` pins Rust 1.98.0. Install Rust through rustup. On Windows,
-install Visual Studio C++ Build Tools with the Windows SDK. On Ubuntu:
+`rust-toolchain.toml` pins Rust 1.98.0. Install Rust through rustup. Windows also
+requires Visual Studio C++ Build Tools with the Windows SDK.
+
+```powershell
+cargo build --locked --release --bin porter
+.\target\release\porter.exe
+```
+
+On macOS, install Xcode Command Line Tools (`xcode-select --install`), then:
 
 ```sh
-sudo apt install build-essential pkg-config libx11-dev libxkbcommon-dev libgl1-mesa-dev python3
-cargo build --locked --release --no-default-features --bin porter
+cargo build --locked --release --bin porter
 ./target/release/porter
 ```
 
-Ubuntu runtime requirements are `openssh-client`, XWayland, OpenGL, a working
-systemd user manager, GNOME Keyring, and Ubuntu AppIndicators for the tray. These
-are normally present in the standard Ubuntu GNOME installation. Porter prefers
-`/usr/bin/ssh`, then executable files in absolute PATH directories. `SSH_AUTH_SOCK`
-and the desktop display environment are preserved.
+For VS Code, install rust-analyzer and CodeLLDB.
+Use **Build Porter** for a debug build and **Debug Porter** to launch with the isolated
+`target/porter-debug.json` configuration. CodeLLDB discovers the executable through
+Cargo. **deploy_win** installs a release in `%USERPROFILE%\.local\bin`;
+**deploy_mac** installs it in `~/.local/bin`. Add the directory to PATH if needed.
+Both tasks respect Cargo's target directory and stop if building fails. They do not
+restart Porter. The macOS deployment script uses Python 3 to read Cargo's executable
+path and stages the replacement before installing it.
 
-Each Linux invocation, including SSH configuration preflight, runs in a transient
-`porter-*.service` under the systemd user manager. The internal supervisor and SSH
-helpers share its cgroup; Stop, helper failure, and forced Porter termination remove
-all descendants, including helpers that create a new session. Porter refuses to
-start SSH when it cannot establish containment.
+On macOS, a separate supervisor owns each SSH process group. Stop and loss of the
+Porter process clean up the group. Custom ProxyCommand helpers must stay in that
+process group; helpers that detach into a separate session are outside this boundary.
 
-Run Zed's **deploy_linux** task from the selected worktree to build and atomically
-install only the executable as `~/.local/bin/porter`. It respects Cargo's target
-directory, requires no sudo, and leaves the installed binary untouched if building
-fails. Add `~/.local/bin` to PATH if needed. It does not restart Porter. The existing
-**deploy_win** task remains available. Desktop launchers and automatic startup are
-not configured.
+Local checks:
 
-Local checks (ordinary tests do not access the desktop keyring):
-
-```sh
+```powershell
 cargo fmt --all -- --check
 cargo test --locked
 cargo test --locked --all-features
@@ -191,19 +182,6 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 
 There are no GitHub Actions runners or checked-in SSH integration harnesses.
 
-Ubuntu inspection and process diagnostics:
-
-```sh
-EGUI_INSPECTION=1 cargo run --locked --features inspection --bin porter -- --config /tmp/porter-inspection/config.json
-systemctl --user list-units 'porter-*.service'
-journalctl --user -u 'porter-*.service'
-```
-
-Install `egui-mcp` on PATH and configure it as the inspection MCP server on Linux
-(the Windows executable is `egui-mcp.exe`). Attach to `127.0.0.1:5719`. Accessibility
-and clipboard support are included in ordinary builds; the inspection listener is
-opt-in. Use a disposable configuration for UI checks.
-
 Artwork is generated from `assets/porter-icon.png`. To regenerate checked-in PNG/ICO
 files, install Pillow in your Python environment (`python -m pip install Pillow`),
 then run `python scripts/generate_icons.py`. The executable embeds its icon and version
@@ -211,5 +189,5 @@ resources using the Windows SDK resource compiler.
 
 For development inspection, see [AGENTS.md](AGENTS.md). Accessibility is enabled in
 ordinary builds; the optional inspection listener is not part of portable releases.
-See [platform implementation notes](docs/implementation.md) for backend boundaries
-and validation status. Porter is licensed under MIT.
+See [platform implementation notes](docs/implementation.md) for native capabilities.
+Porter is licensed under MIT.

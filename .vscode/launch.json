@@ -1,0 +1,18 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug Porter",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": ["build", "--locked", "--bin", "porter"],
+        "cwd": "${workspaceFolder}",
+        "problemMatcher": "$rustc"
+      },
+      "cwd": "${workspaceFolder}",
+      "args": ["--config", "${workspaceFolder}/target/porter-debug.json"],
+      "sourceLanguages": ["rust"]
+    }
+  ]
+}

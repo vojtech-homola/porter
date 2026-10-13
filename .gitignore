@@ -4,7 +4,10 @@ __pycache__/
 
 # Editor and OS noise
 .idea/
-.vscode/
+.vscode/*
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
 *.swp
 *.swo
 .DS_Store

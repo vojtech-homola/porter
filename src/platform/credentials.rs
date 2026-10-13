@@ -9,7 +9,6 @@ pub fn unprotect(data: &[u8], binding: &[u8]) -> io::Result<Secret> {
     transform(data, binding, false).map(Secret::from_bytes)
 }
 
-#[cfg(windows)]
 fn transform(data: &[u8], binding: &[u8], encrypt: bool) -> io::Result<Vec<u8>> {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::{
@@ -78,11 +77,4 @@ fn transform(data: &[u8], binding: &[u8], encrypt: bool) -> io::Result<Vec<u8>> 
         }
     }
     Ok(bytes)
-}
-#[cfg(not(windows))]
-fn transform(_: &[u8], _: &[u8], _: bool) -> io::Result<Vec<u8>> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "Saved passwords require Windows DPAPI",
-    ))
 }

@@ -31,7 +31,6 @@ pub struct PorterApp {
     action_error: Option<String>,
     credential_error: Option<String>,
     tray_error: Option<String>,
-    hidden_to_tray: bool,
     persistence: PersistenceState,
     editor: Option<RemoteEditor>,
     details: Option<TunnelKey>,
@@ -68,7 +67,6 @@ impl PorterApp {
             action_error: None,
             credential_error: None,
             tray_error: None,
-            hidden_to_tray: false,
             persistence: PersistenceState::default(),
             editor: None,
             details: None,
@@ -310,44 +308,21 @@ impl eframe::App for PorterApp {
         for command in commands {
             match command {
                 TrayCommand::Show => {
-                    self.hidden_to_tray = false;
                     Self::show_window(ctx);
                 }
                 TrayCommand::Exit => self.closing = true,
-                #[cfg(target_os = "linux")]
-                TrayCommand::Available => self.tray_error = None,
-                #[cfg(target_os = "linux")]
-                TrayCommand::Unavailable => {
-                    self.tray_error = Some("GNOME tray is unavailable. Enable Ubuntu AppIndicators before using Close to tray.".into());
-                    if self.hidden_to_tray {
-                        Self::show_window(ctx);
-                        self.hidden_to_tray = false;
-                    }
-                }
             }
         }
         if self.instance.drain_show_requests() > 0 {
-            self.hidden_to_tray = false;
             Self::show_window(ctx);
         }
         if ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if tray_requested && !self.closing {
-                if self.tray.as_ref().is_some_and(|tray| tray.available()) {
-                    self.hidden_to_tray = true;
+                if self.tray.is_some() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
                 } else {
-                    #[cfg(windows)]
-                    {
-                        self.closing = true;
-                    }
-                    #[cfg(target_os = "linux")]
-                    {
-                        self.tray_error = Some(
-                            "The tray is not available. Disable Close to tray to exit Porter."
-                                .into(),
-                        );
-                    }
+                    self.closing = true;
                 }
             } else {
                 self.closing = true;

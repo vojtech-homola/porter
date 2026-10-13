@@ -20,32 +20,42 @@ use std::{
 const MAX_FRAME: usize = 16 * 1024;
 
 pub fn endpoint() -> io::Result<String> {
-    Ok(super::linux::runtime_directory()?
+    Ok(super::runtime_directory()?
         .join(format!("auth-{}", &super::random_token()?[..32]))
         .to_string_lossy()
         .into_owned())
 }
 
+pub fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
+    let mut uid = 0;
+    let mut gid = 0;
+    // SAFETY: getpeereid writes to two initialized scalar outputs.
+    if unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(uid)
+}
 pub fn peer(stream: &UnixStream) -> io::Result<(u32, u32)> {
-    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
-    let mut len = std::mem::size_of_val(&cred) as libc::socklen_t;
-    // SAFETY: cred is a correctly sized, writable SO_PEERCRED buffer.
+    let uid = peer_uid(stream)?;
+    let mut pid: libc::pid_t = 0;
+    let mut len = std::mem::size_of_val(&pid) as libc::socklen_t;
+    // SAFETY: LOCAL_PEERPID writes one pid_t to a correctly sized buffer.
     if unsafe {
         libc::getsockopt(
             stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&mut cred as *mut libc::ucred).cast(),
+            0, // SOL_LOCAL
+            libc::LOCAL_PEERPID,
+            (&mut pid as *mut libc::pid_t).cast(),
             &mut len,
         )
     } != 0
     {
         return Err(io::Error::last_os_error());
     }
-    if cred.pid <= 0 || len as usize != std::mem::size_of_val(&cred) {
+    if pid <= 0 || len as usize != std::mem::size_of_val(&pid) {
         return Err(io::Error::other("Invalid authentication peer"));
     }
-    Ok((cred.uid, cred.pid as u32))
+    Ok((uid, pid as u32))
 }
 
 fn owner_peer(stream: &UnixStream) -> io::Result<u32> {
@@ -228,7 +238,7 @@ fn write_all(
 }
 pub fn request(name: &str, bytes: &[u8]) -> io::Result<Secret> {
     let path = PathBuf::from(name);
-    if path.parent() != Some(super::linux::runtime_directory()?.as_path())
+    if path.parent() != Some(super::runtime_directory()?.as_path())
         || !path
             .file_name()
             .is_some_and(|n| n.as_encoded_bytes().starts_with(b"auth-"))
@@ -262,7 +272,7 @@ mod tests {
     use super::*;
     #[test]
     fn stalled_peer_can_be_canceled_and_socket_is_private() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir_in("/private/tmp").unwrap();
         let path = dir.path().join("socket");
         let server = Server::new(path.to_str().unwrap()).unwrap();
         assert_eq!(
@@ -294,7 +304,8 @@ mod tests {
             .unwrap(),
             b"  password  "
         );
-        client.write_all(&vec![b'x'; MAX_FRAME + 1]).unwrap();
+        let mut writer = client.try_clone().unwrap();
+        let worker = std::thread::spawn(move || writer.write_all(&vec![b'x'; MAX_FRAME + 1]));
         assert_eq!(
             read_line(
                 &mut server,
@@ -305,6 +316,7 @@ mod tests {
             .kind(),
             io::ErrorKind::InvalidData
         );
+        worker.join().unwrap().unwrap();
         assert_eq!(owner_peer(&client).unwrap(), std::process::id());
     }
 }

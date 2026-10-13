@@ -1,0 +1,43 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build Porter",
+      "type": "process",
+      "command": "cargo",
+      "args": ["build", "--locked", "--bin", "porter"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": ["$rustc"],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "deploy_win",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-Command",
+        "$ErrorActionPreference = 'Stop'; cargo build --locked --release --bin porter; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; $metadata = cargo metadata --locked --no-deps --format-version 1; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; $targetDirectory = ($metadata | ConvertFrom-Json).target_directory; $destination = Join-Path $env:USERPROFILE '.local/bin'; New-Item -ItemType Directory -Force -Path $destination | Out-Null; Copy-Item -LiteralPath (Join-Path $targetDirectory 'release/porter.exe') -Destination (Join-Path $destination 'porter.exe') -Force"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "deploy_mac",
+      "type": "process",
+      "command": "/bin/bash",
+      "args": ["scripts/deploy_macos.sh"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": ["$rustc"]
+    }
+  ]
+}

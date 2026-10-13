@@ -95,15 +95,15 @@ impl ReplacementBackend for NativeReplacement {
     }
 }
 fn private_options() -> OpenOptions {
-    #[cfg(target_os = "linux")]
-    {
-        let mut options = OpenOptions::new();
-        crate::platform::linux::private_file(&mut options);
-        options
-    }
     #[cfg(windows)]
     {
         OpenOptions::new()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut options = OpenOptions::new();
+        crate::platform::macos::private_file(&mut options);
+        options
     }
 }
 fn sibling(path: &Path, suffix: &str) -> PathBuf {
@@ -135,8 +135,8 @@ impl ConfigStore {
         if let Some(parent) = path.parent() {
             #[cfg(windows)]
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            #[cfg(target_os = "linux")]
-            crate::platform::linux::private_directory(parent).map_err(|e| e.to_string())?;
+            #[cfg(target_os = "macos")]
+            crate::platform::macos::private_directory(parent).map_err(|e| e.to_string())?;
         }
         let lock = private_options()
             .create(true)

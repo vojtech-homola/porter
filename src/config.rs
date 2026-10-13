@@ -258,12 +258,11 @@ impl AppConfig {
                 .iter()
                 .any(|r| r.id == key.remote && r.target == key.target)
                 || !identities.insert(key)
-                || (saved.windows_dpapi.is_empty() == saved.linux_secret_service.is_none())
+                || (saved.windows_dpapi.is_empty() == saved.macos_keychain.is_none())
                 || saved.windows_dpapi.len() > 65536
-                || saved
-                    .linux_secret_service
-                    .as_ref()
-                    .is_some_and(|id| id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()))
+                || saved.macos_keychain.as_ref().is_some_and(|reference| {
+                    reference.len() != 64 || !reference.bytes().all(|b| b.is_ascii_hexdigit())
+                })
                 || key.endpoint.port == 0
             {
                 return Err("Invalid saved password identity or encrypted data".into());

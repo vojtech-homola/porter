@@ -25,14 +25,16 @@ The project-scoped Codex configuration is in `.codex/config.toml`:
 
 ```toml
 [mcp_servers.egui]
-command = 'egui-mcp.exe'
+command = 'egui-mcp'
 args = []
 ```
 
-The executable must be installed and available on the Codex host's PATH. Check it in PowerShell:
+The executable must be installed and available on the Codex host's PATH. The
+extensionless command resolves `egui-mcp.exe` on Windows and `egui-mcp` on macOS.
+Check it in PowerShell:
 
 ```powershell
-Get-Command egui-mcp.exe
+Get-Command egui-mcp
 ```
 
 Codex starts this server over STDIO; the server then attaches to Porter's inspection port.
@@ -45,6 +47,12 @@ From the repository root:
 ```powershell
 $env:EGUI_INSPECTION = "1"
 cargo run --features inspection
+```
+
+On macOS:
+
+```sh
+EGUI_INSPECTION=1 cargo run --features inspection
 ```
 
 The existing `inspection` feature enables eframe inspection and AccessKit. The environment

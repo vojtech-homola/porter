@@ -6,7 +6,6 @@ pub fn egui_icon() -> Arc<egui::IconData> {
             .expect("checked Porter icon must be a valid PNG"),
     )
 }
-#[cfg(windows)]
 pub fn tray_icon() -> Result<tray_icon::Icon, String> {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/porter-32.png"))
         .map_err(|e| e.to_string())?;

@@ -25,9 +25,9 @@ impl ProcessBackend for NativeProcessBackend {
         {
             crate::platform::windows::spawn(command).map(|p| Box::new(p) as Box<dyn ManagedProcess>)
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(target_os = "macos")]
         {
-            crate::platform::linux::process::spawn(command)
+            crate::platform::macos::process::spawn(command)
                 .map(|p| Box::new(p) as Box<dyn ManagedProcess>)
         }
     }

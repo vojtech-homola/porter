@@ -175,7 +175,7 @@ impl TunnelSupervisor {
     pub fn with_backend_for_config(
         backend: Arc<dyn ProcessBackend>,
         wake: Arc<dyn Fn() + Send + Sync>,
-        path: Option<std::path::PathBuf>,
+        path: Option<PathBuf>,
     ) -> Self {
         let (tx, rx) = mpsc::sync_channel(64);
         let snapshots = Arc::new(Mutex::new(Published::default()));
@@ -862,7 +862,7 @@ fn tick_entry(
                 .env("SSH_ASKPASS_REQUIRE", "force")
                 .env("PORTER_AUTH_PIPE", &broker.pipe)
                 .env("PORTER_AUTH_TOKEN", &broker.token);
-            #[cfg(windows)]
+            // OpenSSH requires DISPLAY to select askpass even without an X server.
             command.env("DISPLAY", "porter:0");
             e.run = Some(Run::spawn(backend, &mut command, Phase::Tunnel, now)?);
             broker.bind_process(e.run.as_ref().unwrap().process.id());
@@ -1066,7 +1066,7 @@ mod tests {
         published.credential_update = Some(CredentialState {
             pending: false,
             passwords: vec![SavedPassword {
-                linux_secret_service: None,
+                macos_keychain: None,
                 identity: CredentialKey {
                     remote,
                     target: spec.target,

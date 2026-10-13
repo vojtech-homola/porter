@@ -6,8 +6,8 @@ mod tray;
 mod ui;
 use eframe::egui;
 fn main() -> eframe::Result {
-    #[cfg(target_os = "linux")]
-    if porter::platform::linux::process::run_helper_if_requested() {
+    #[cfg(target_os = "macos")]
+    if porter::platform::macos::process::run_helper_if_requested() {
         return Ok(());
     }
     if std::env::var_os("PORTER_AUTH_PIPE").is_some()
@@ -44,9 +44,9 @@ fn main() -> eframe::Result {
             }
         }
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(target_os = "macos")]
     {
-        path = match porter::platform::linux::normalize_path(&path) {
+        path = match porter::platform::macos::normalize_path(&path) {
             Ok(path) => path,
             Err(e) => {
                 fatal(&e.to_string());
@@ -62,17 +62,13 @@ fn main() -> eframe::Result {
             return Ok(());
         }
     };
-    #[cfg(target_os = "linux")]
-    let base_options = porter::platform::linux::native_options();
-    #[cfg(windows)]
-    let base_options = eframe::NativeOptions::default();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Porter")
             .with_icon(icon::egui_icon())
             .with_inner_size([720.0, 620.0])
             .with_min_inner_size([720.0, 460.0]),
-        ..base_options
+        ..eframe::NativeOptions::default()
     };
     eframe::run_native(
         "Porter",

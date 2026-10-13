@@ -18,8 +18,8 @@ pub fn resolve_executable() -> Result<PathBuf, String> {
             return Ok(p);
         }
     }
-    #[cfg(target_os = "linux")]
-    if executable(std::path::Path::new("/usr/bin/ssh")) {
+    #[cfg(target_os = "macos")]
+    if std::path::Path::new("/usr/bin/ssh").is_file() {
         return Ok(PathBuf::from("/usr/bin/ssh"));
     }
     if let Some(paths) = std::env::var_os("PATH") {
@@ -32,21 +32,19 @@ pub fn resolve_executable() -> Result<PathBuf, String> {
     }
     #[cfg(windows)]
     let advice = "Install the Windows OpenSSH Client optional feature.";
-    #[cfg(target_os = "linux")]
-    let advice = "Install Ubuntu's openssh-client package (sudo apt install openssh-client).";
+    #[cfg(target_os = "macos")]
+    let advice = "macOS includes OpenSSH at /usr/bin/ssh; check that it is available.";
     Err(format!("OpenSSH client not found. {advice}"))
 }
 fn executable(path: &std::path::Path) -> bool {
-    #[cfg(target_os = "linux")]
+    #[cfg(target_os = "macos")]
     {
         use std::os::unix::fs::PermissionsExt;
         path.metadata()
             .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
     }
     #[cfg(windows)]
-    {
-        path.is_file()
-    }
+    path.is_file()
 }
 fn target_args(target: &SshTarget, args: &mut Vec<String>) {
     if let SshTarget::Custom { username, port, .. } = target {

@@ -1,4 +1,4 @@
-//! Account-scoped credentials: Windows ciphertext or Linux keyring references.
+//! Account-scoped credentials: Windows DPAPI ciphertext or macOS Keychain references.
 #[cfg(windows)]
 use crate::auth::Secret;
 use crate::{
@@ -22,7 +22,7 @@ pub struct SavedPassword {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub windows_dpapi: Vec<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub linux_secret_service: Option<String>,
+    pub macos_keychain: Option<String>,
 }
 #[cfg(windows)]
 impl SavedPassword {
@@ -33,7 +33,7 @@ impl SavedPassword {
         Ok(Self {
             identity,
             windows_dpapi,
-            linux_secret_service: None,
+            macos_keychain: None,
         })
     }
     fn open(&self) -> Result<Secret, String> {
@@ -128,11 +128,11 @@ impl CredentialCache {
     }
 }
 
-#[cfg(target_os = "linux")]
-#[path = "credentials_linux.rs"]
-mod linux;
-#[cfg(target_os = "linux")]
-pub(crate) use linux::CredentialCache;
+#[cfg(target_os = "macos")]
+#[path = "credentials_macos.rs"]
+mod macos;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::CredentialCache;
 
 #[cfg(test)]
 mod format_tests {
@@ -147,7 +147,6 @@ mod format_tests {
             "windows_dpapi": [1, 2, 3]
         });
         let saved: super::SavedPassword = serde_json::from_value(original.clone()).unwrap();
-        assert!(saved.linux_secret_service.is_none());
         assert_eq!(serde_json::to_value(saved).unwrap(), original);
     }
 }

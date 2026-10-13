@@ -98,8 +98,10 @@ impl SingleInstanceGuard {
             while !s.load(Ordering::Acquire) {
                 match self.listener.accept() {
                     Ok((stream, _)) => {
-                        if super::super::socket::peer(&stream)
-                            .is_ok_and(|(uid, _)| uid == unsafe { libc::geteuid() })
+                        // Activation clients close immediately; Darwin retains the UID after
+                        // disconnect but no longer provides LOCAL_PEERPID.
+                        if super::socket::peer_uid(&stream)
+                            .is_ok_and(|uid| uid == unsafe { libc::geteuid() })
                         {
                             p.store(true, Ordering::Release);
                             ctx.request_repaint();

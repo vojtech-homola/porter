@@ -13,16 +13,13 @@ pub enum SingleInstanceStart {
     AlreadyRunning,
 }
 pub struct SingleInstanceGuard {
-    #[cfg(windows)]
     mutex: crate::platform::windows::KernelHandle,
-    #[cfg(windows)]
     event: crate::platform::windows::KernelHandle,
 }
 pub struct SingleInstanceSignalPump {
     pending: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
-    #[cfg(windows)]
     _mutex: crate::platform::windows::KernelHandle,
 }
 fn namespace(path: &Path) -> String {
@@ -38,46 +35,34 @@ fn namespace(path: &Path) -> String {
     format!("Local\\Porter-{hash:016x}")
 }
 pub fn acquire(path: &Path) -> Result<SingleInstanceStart, String> {
-    #[cfg(windows)]
-    {
-        use crate::platform::windows::{handle, wide};
-        use windows_sys::Win32::{
-            Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
-            System::Threading::{CreateEventW, CreateMutexW, SetEvent},
-        };
-        let name = namespace(path);
-        let raw =
-            unsafe { CreateMutexW(std::ptr::null(), 0, wide(format!("{name}-mutex")).as_ptr()) };
-        let existed = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
-        let mutex =
-            handle(raw).map_err(|e| format!("Cannot initialize single-instance guard: {e}"))?;
-        let event = handle(unsafe {
-            CreateEventW(
-                std::ptr::null(),
-                0,
-                0,
-                wide(format!("{name}-show")).as_ptr(),
-            )
-        })
-        .map_err(|e| e.to_string())?;
-        if existed {
-            if unsafe { SetEvent(event.0) } == 0 {
-                return Err(
-                    "An instance exists but could not be activated. Use its tray icon.".into(),
-                );
-            }
-            Ok(SingleInstanceStart::AlreadyRunning)
-        } else {
-            Ok(SingleInstanceStart::Primary(SingleInstanceGuard {
-                mutex,
-                event,
-            }))
+    use crate::platform::windows::{handle, wide};
+    use windows_sys::Win32::{
+        Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
+        System::Threading::{CreateEventW, CreateMutexW, SetEvent},
+    };
+    let name = namespace(path);
+    let raw = unsafe { CreateMutexW(std::ptr::null(), 0, wide(format!("{name}-mutex")).as_ptr()) };
+    let existed = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    let mutex = handle(raw).map_err(|e| format!("Cannot initialize single-instance guard: {e}"))?;
+    let event = handle(unsafe {
+        CreateEventW(
+            std::ptr::null(),
+            0,
+            0,
+            wide(format!("{name}-show")).as_ptr(),
+        )
+    })
+    .map_err(|e| e.to_string())?;
+    if existed {
+        if unsafe { SetEvent(event.0) } == 0 {
+            return Err("An instance exists but could not be activated. Use its tray icon.".into());
         }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = path;
-        Err("Single-instance activation is not implemented on this platform".into())
+        Ok(SingleInstanceStart::AlreadyRunning)
+    } else {
+        Ok(SingleInstanceStart::Primary(SingleInstanceGuard {
+            mutex,
+            event,
+        }))
     }
 }
 impl SingleInstanceGuard {
@@ -86,40 +71,28 @@ impl SingleInstanceGuard {
         let stop = Arc::new(AtomicBool::new(false));
         let p = pending.clone();
         let s = stop.clone();
-        #[cfg(windows)]
-        {
-            let Self { mutex, event } = self;
-            let worker = thread::spawn(move || {
-                use windows_sys::Win32::{
-                    Foundation::{WAIT_FAILED, WAIT_OBJECT_0},
-                    System::Threading::WaitForSingleObject,
-                };
-                while !s.load(Ordering::Acquire) {
-                    match unsafe { WaitForSingleObject(event.raw(), 100) } {
-                        WAIT_OBJECT_0 => {
-                            p.store(true, Ordering::Release);
-                            ctx.request_repaint();
-                        }
-                        WAIT_FAILED => break,
-                        _ => {}
+        let Self { mutex, event } = self;
+        let worker = thread::spawn(move || {
+            use windows_sys::Win32::{
+                Foundation::{WAIT_FAILED, WAIT_OBJECT_0},
+                System::Threading::WaitForSingleObject,
+            };
+            while !s.load(Ordering::Acquire) {
+                match unsafe { WaitForSingleObject(event.raw(), 100) } {
+                    WAIT_OBJECT_0 => {
+                        p.store(true, Ordering::Release);
+                        ctx.request_repaint();
                     }
+                    WAIT_FAILED => break,
+                    _ => {}
                 }
-            });
-            SingleInstanceSignalPump {
-                pending,
-                stop,
-                worker: Some(worker),
-                _mutex: mutex,
             }
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = (ctx, p, s);
-            SingleInstanceSignalPump {
-                pending,
-                stop,
-                worker: None,
-            }
+        });
+        SingleInstanceSignalPump {
+            pending,
+            stop,
+            worker: Some(worker),
+            _mutex: mutex,
         }
     }
 }
@@ -147,7 +120,6 @@ mod tests {
         );
         assert_ne!(namespace(Path::new("C:/A")), namespace(Path::new("C:/B")));
     }
-    #[cfg(windows)]
     #[test]
     fn second_launch_signals_the_existing_guard() {
         let d = tempfile::tempdir().unwrap();

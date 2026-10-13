@@ -1,7 +1,8 @@
-//! Ubuntu desktop integrations. Runtime files belong only to the current account.
+//! macOS desktop integrations. Runtime files belong only to the current account.
 pub mod activation;
-pub mod keyring;
+pub(crate) mod keychain;
 pub mod process;
+pub mod socket;
 
 use sha2::{Digest, Sha256};
 use std::{
@@ -16,7 +17,8 @@ use std::{
 
 pub fn random_token() -> io::Result<String> {
     let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
+    // SAFETY: the buffer is writable for its entire length.
+    unsafe { libc::arc4random_buf(bytes.as_mut_ptr().cast(), bytes.len()) };
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
@@ -72,16 +74,10 @@ pub fn private_directory(path: &Path) -> io::Result<()> {
 }
 
 pub fn runtime_directory() -> io::Result<PathBuf> {
-    let root = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .ok_or_else(|| {
-            io::Error::other(
-                "XDG_RUNTIME_DIR is unavailable. Run Porter in your Ubuntu desktop session.",
-            )
-        })?;
-    check_private_directory(&root)?;
-    let path = root.join("porter");
+    // Darwin Unix socket paths are limited to 104 bytes; TMPDIR is often too long.
+    let path = PathBuf::from(format!("/private/tmp/porter-{}", unsafe {
+        libc::geteuid()
+    }));
     private_directory(&path)?;
     check_private_directory(&path)?;
     Ok(path)
@@ -106,11 +102,9 @@ pub fn private_file(options: &mut OpenOptions) -> &mut OpenOptions {
 }
 
 pub fn parent_pid(pid: u32) -> io::Result<u32> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat"))?;
-    stat.rsplit_once(") ")
-        .and_then(|(_, rest)| rest.split_whitespace().nth(1))
-        .and_then(|p| p.parse().ok())
-        .ok_or_else(|| io::Error::other("Invalid helper process identity"))
+    let info = libproc::proc_pid::pidinfo::<libproc::bsd_info::BSDInfo>(pid as i32, 0)
+        .map_err(io::Error::other)?;
+    Ok(info.pbi_ppid)
 }
 
 pub fn atomic_replace(target: &Path, temp: &Path, backup: &Path) -> io::Result<()> {
@@ -137,21 +131,8 @@ pub fn atomic_replace(target: &Path, temp: &Path, backup: &Path) -> io::Result<(
     dir.sync_all()
 }
 
-pub fn native_options() -> eframe::NativeOptions {
-    use winit::platform::x11::EventLoopBuilderExtX11;
-    eframe::NativeOptions {
-        event_loop_builder: Some(Box::new(|builder| {
-            builder.with_x11();
-        })),
-        ..Default::default()
-    }
-}
-
 pub fn show_startup_error(message: &str) {
     eprintln!("Porter cannot start: {message}");
-    if std::env::var_os("DISPLAY").is_none() {
-        return;
-    }
     struct ErrorWindow(String);
     impl eframe::App for ErrorWindow {
         fn ui(&mut self, root: &mut eframe::egui::Ui, _: &mut eframe::Frame) {
@@ -168,7 +149,7 @@ pub fn show_startup_error(message: &str) {
     let message = message.to_owned();
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default().with_inner_size([520.0, 180.0]),
-        ..native_options()
+        ..eframe::NativeOptions::default()
     };
     let _ = eframe::run_native(
         "Porter cannot start",
@@ -182,7 +163,7 @@ mod tests {
     use super::*;
     #[test]
     fn configuration_names_are_case_sensitive_and_resolve_symlinks() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir_in("/private/tmp").unwrap();
         fs::create_dir(dir.path().join("real")).unwrap();
         std::os::unix::fs::symlink("real", dir.path().join("alias")).unwrap();
         assert_eq!(
@@ -205,7 +186,7 @@ mod tests {
     }
     #[test]
     fn replacement_preserves_previous_version_and_private_permissions() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir_in("/private/tmp").unwrap();
         let primary = dir.path().join("config");
         let backup = dir.path().join("config.bak");
         let temp = dir.path().join("new");
@@ -218,7 +199,7 @@ mod tests {
     }
     #[test]
     fn failed_backup_replacement_keeps_primary_new_file_and_recovery_copy() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir_in("/private/tmp").unwrap();
         let primary = dir.path().join("config");
         let backup = dir.path().join("config.bak");
         let temp = dir.path().join("new");
