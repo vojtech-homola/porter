@@ -25,8 +25,9 @@ fn labeled(
 }
 fn icon_button(
     ui: &mut egui::Ui,
-    icon: &str,
+    icon: impl Into<egui::WidgetText>,
     label: &str,
+    hover: &str,
     context: &str,
     enabled: bool,
 ) -> egui::Response {
@@ -34,7 +35,9 @@ fn icon_button(
         .frame_when_inactive(false)
         .min_size(vec2(26.0, 24.0));
     ui.spacing_mut().button_padding.x = 4.0;
-    labeled(ui, icon, label, context, enabled).on_hover_text(label)
+    labeled(ui, icon, label, context, enabled)
+        .on_hover_text(hover)
+        .on_disabled_hover_text(hover)
 }
 /// A frameless "⋯" button that opens a menu.
 fn options_menu(
@@ -167,9 +170,9 @@ pub fn remote_rows(
     let inset = frame.total_margin().left;
     let width = ui.available_width() - 2.0 * inset;
     // Remote port, arrow, local port, service, status, start/stop, remove, options.
-    let fixed = 76.0 + 14.0 + 76.0 + 150.0 + 68.0 + 26.0 + 26.0 + GAP * 7.0;
+    let fixed = 76.0 + 26.0 + 76.0 + 150.0 + 68.0 + 26.0 + 26.0 + GAP * 7.0;
     let service_width = (width - fixed).max(90.0);
-    let widths = [76.0, 14.0, 76.0, service_width, 150.0, 68.0, 26.0, 26.0];
+    let widths = [76.0, 26.0, 76.0, service_width, 150.0, 68.0, 26.0, 26.0];
     let headers = ui
         .horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
@@ -252,6 +255,13 @@ pub fn remote_rows(
                             let key = TunnelKey { remote_id: remote.id, port_id: port.id };
                             let snapshot = snapshots.get(&key).cloned().unwrap_or_default();
                             let context = format!("{name}, local port {}", port.local_port);
+                            let (local, remote) = (port.local_port, port.remote_port);
+                            // The arrow points to the side where clients connect.
+                            let (arrow, label, mut hover) = match port.direction {
+                                Forward::Local => (RichText::new("→"), "Remote to local", format!("Remote port {remote} is reachable on this computer at 127.0.0.1:{local} (ssh -L).")),
+                                Forward::Remote => (RichText::new("←").color(theme::palette(ui).accent_text), "Local to remote", format!("Local port {local} is reachable on the remote at 127.0.0.1:{remote} (ssh -R).")),
+                            };
+                            hover.push_str(if snapshot.active { "\nStop the tunnel to change the direction." } else { "\nClick to reverse the direction." });
                             for (column, value) in [(0, &mut port.remote_port), (2, &mut port.local_port)] {
                                 cell(ui, widths[column], |ui| ui.push_id((port.id, column), |ui| {
                                     ui.add_enabled_ui(!snapshot.active, |ui| {
@@ -261,7 +271,12 @@ pub fn remote_rows(
                                     });
                                 }));
                                 if column == 0 {
-                                    cell(ui, widths[1], |ui| ui.weak("→"));
+                                    cell(ui, widths[1], |ui| ui.push_id((port.id, "direction"), |ui| {
+                                        if icon_button(ui, arrow.clone(), label, &hover, &context, !snapshot.active).clicked() {
+                                            port.direction = match port.direction { Forward::Local => Forward::Remote, Forward::Remote => Forward::Local };
+                                            actions.push(Action::Dirty);
+                                        }
+                                    }));
                                 }
                             }
                             cell(ui, widths[3], |ui| ui.push_id((port.id, "label"), |ui| {
@@ -277,7 +292,9 @@ pub fn remote_rows(
                                 let response = status_pill(ui, &status, color, egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                                 response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{context}: {status}. Open details")));
                                 let detail = snapshot.failure.as_ref().map(|f| f.message.as_str()).unwrap_or(
-                                    if snapshot.status == TunnelStatus::Listening {
+                                    if snapshot.status == TunnelStatus::Listening && port.direction == Forward::Remote {
+                                        "Tunnel is ready. Local service availability isn’t checked."
+                                    } else if snapshot.status == TunnelStatus::Listening {
                                         "Tunnel is ready. Remote service availability isn’t checked."
                                     } else {
                                         "View tunnel details."
@@ -296,13 +313,17 @@ pub fn remote_rows(
                                 }
                             });
                             cell(ui, widths[6], |ui| ui.push_id((port.id, "remove"), |ui| {
-                                if icon_button(ui, "🗑", "Remove port", &context, !snapshot.active).clicked() { actions.push(Action::RemovePort(key)); }
+                                if icon_button(ui, "🗑", "Remove port", "Remove port", &context, !snapshot.active).clicked() { actions.push(Action::RemovePort(key)); }
                             }));
                             cell(ui, widths[7], |ui| ui.push_id((port.id, "options"), |ui| {
                                 options_menu(ui, format!("Port options: {context}"), "Port options", |ui| {
                                     if snapshot.status == TunnelStatus::ReconnectWaiting && button(ui, "Retry now", &context, true).clicked() { actions.push(Action::Start(key)); ui.close(); }
                                     if button(ui, "Details", &context, true).clicked() { actions.push(Action::Details(key)); ui.close(); }
-                                    if button(ui, "Copy local address", &context, true).clicked() { ui.ctx().copy_text(format!("127.0.0.1:{}", port.local_port)); ui.close(); }
+                                    let (copy, address) = match port.direction {
+                                        Forward::Local => ("Copy local address", port.local_port),
+                                        Forward::Remote => ("Copy remote address", port.remote_port),
+                                    };
+                                    if button(ui, copy, &context, true).clicked() { ui.ctx().copy_text(format!("127.0.0.1:{address}")); ui.close(); }
                                     if theme::checkbox(ui, !snapshot.active, &mut port.auto_reconnect, "Auto reconnect").changed() { actions.push(Action::Dirty); }
                                 });
                             }));

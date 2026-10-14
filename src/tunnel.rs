@@ -1,7 +1,7 @@
 //! Event-driven tunnel supervision. UI actions never wait for child exit.
 use crate::{
     auth::{AuthBroker, AuthPrompt, AuthRequest, PromptKind, Secret},
-    config::{PortConfig, PortId, RemoteConfig, RemoteId, SshTarget},
+    config::{Forward, PortConfig, PortId, RemoteConfig, RemoteId, SshTarget},
     credentials::{CredentialCache, CredentialKey, CredentialState, SavedPassword},
     process::{ManagedProcess, NativeProcessBackend, OutputCapture, ProcessBackend},
     ssh::{self, Endpoint},
@@ -42,6 +42,7 @@ pub enum ErrorKind {
     Configuration,
     Executable,
     LocalBind,
+    RemoteBind,
     Process,
     Timeout,
     Canceled,
@@ -757,7 +758,14 @@ fn tick_entry(
             return;
         }
         if run.phase == Phase::Tunnel {
-            match run.process.owns_listener(e.spec.port.local_port) {
+            let ready = match e.spec.port.direction {
+                Forward::Local => run.process.owns_listener(e.spec.port.local_port),
+                // The listener is on the host; trust SSH's debug log of the server's reply.
+                // ExitOnForwardFailure ends SSH if the host refuses the forward.
+                Forward::Remote => Ok(e.snapshot.status == TunnelStatus::Listening
+                    || err.text.contains("remote forward success for: listen")),
+            };
+            match ready {
                 Ok(true) => {
                     e.snapshot.status = TunnelStatus::Listening;
                     let since = *e.listening_since.get_or_insert(now);
@@ -850,7 +858,7 @@ fn tick_entry(
             let mut command = ssh::bound_command(
                 e.executable.as_ref().unwrap(),
                 &e.spec.target,
-                Some((e.spec.port.local_port, e.spec.port.remote_port)),
+                Some(&e.spec.port),
                 Some(&endpoint),
             );
             command
@@ -893,13 +901,25 @@ pub fn retry_delay(retries: u8, seed: u64) -> Option<Duration> {
     Some(Duration::from_millis(base * (800 + jitter) / 1000))
 }
 pub fn classify_error(text: &str, code: i32, preflight: bool) -> Failure {
-    let lower = text.to_ascii_lowercase();
+    // Reverse forwards run SSH with -v. Its debug lines (e.g. "read_passphrase: requested
+    // to askpass") don't explain the exit and would match the keywords below.
+    let lower = text
+        .lines()
+        .filter(|line| !line.starts_with("debug"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .to_ascii_lowercase();
     let (kind, message) = if lower.contains("host key verification failed")
         || lower.contains("remote host identification has changed")
     {
         (
             ErrorKind::HostKey,
             "Host key verification failed. Verify the server fingerprint and repair known_hosts in a terminal.",
+        )
+    } else if lower.contains("remote port forwarding failed") {
+        (
+            ErrorKind::RemoteBind,
+            "The remote host refused the forward. Check that the remote port is free.",
         )
     } else if lower.contains("address already in use")
         || lower.contains("cannot listen")
@@ -1181,6 +1201,33 @@ mod tests {
     #[test]
     fn bind_permission_denial_is_not_authentication() {
         assert_eq!(classify_error("Authenticated to host using password.\nbind [127.0.0.1]:80: Permission denied\ncannot listen to port",255,false).kind,ErrorKind::LocalBind);
+    }
+    #[test]
+    fn remote_forward_is_ready_once_ssh_confirms_it() {
+        let (mut e, _) = running(Phase::Tunnel, false);
+        e.spec.port.direction = Forward::Remote;
+        tick(&mut e, 1);
+        assert_eq!(e.snapshot.status, TunnelStatus::Connecting);
+        e.run.as_mut().unwrap().err = OutputCapture::fixture(
+            b"debug1: remote forward success for: listen 127.0.0.1:9000, connect 127.0.0.1:3000\n",
+            false,
+        );
+        tick(&mut e, 2);
+        assert_eq!(e.snapshot.status, TunnelStatus::Listening);
+        // The confirmation may scroll out of the bounded stderr tail.
+        e.run.as_mut().unwrap().err = OutputCapture::fixture(b"", false);
+        tick(&mut e, 3);
+        assert_eq!(e.snapshot.status, TunnelStatus::Listening);
+    }
+    #[test]
+    fn verbose_debug_output_does_not_change_classification() {
+        let text = "debug1: read_passphrase: requested to askpass\ndebug1: Authentication succeeded (password).\nConnection to host closed by remote host.";
+        assert_eq!(classify_error(text, 255, false).kind, ErrorKind::Network);
+    }
+    #[test]
+    fn refused_remote_forward_is_classified() {
+        let text = "debug1: Authenticated to host ([::1]:22) using \"publickey\".\nError: remote port forwarding failed for listen port 9000";
+        assert_eq!(classify_error(text, 255, false).kind, ErrorKind::RemoteBind);
     }
     #[test]
     fn exit_waits_for_stderr_and_preserves_late_error() {

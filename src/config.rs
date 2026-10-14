@@ -100,6 +100,17 @@ pub struct PortConfig {
     pub local_port: u16,
     #[serde(default)]
     pub auto_reconnect: bool,
+    #[serde(default)]
+    pub direction: Forward,
+}
+/// Which side listens: `Local` (ssh -L) makes the remote port reachable on this computer,
+/// `Remote` (ssh -R) makes the local port reachable on the remote host.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Forward {
+    #[default]
+    Local,
+    Remote,
 }
 impl PortConfig {
     pub fn new(id: PortId) -> Self {
@@ -109,6 +120,7 @@ impl PortConfig {
             remote_port: 8080,
             local_port: 8080,
             auto_reconnect: false,
+            direction: Forward::Local,
         }
     }
     pub fn validate(&self) -> Result<(), String> {
@@ -345,6 +357,7 @@ mod tests {
         assert_eq!(c.allocate_remote().unwrap().get(), 8);
         let r = &mut c.remotes[0];
         assert_eq!(r.allocate_port().unwrap().get(), 10);
+        assert_eq!(r.ports[0].direction, Forward::Local);
         r.ports.clear();
         assert_eq!(r.allocate_port().unwrap().get(), 11);
         assert!(r.expanded);

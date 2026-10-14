@@ -1,6 +1,6 @@
 # Porter
 
-Porter manages SSH local port forwards on Windows x64 and macOS. It uses Rust, egui,
+Porter manages SSH local and reverse port forwards on Windows x64 and macOS. It uses Rust, egui,
 and the system OpenSSH client. Windows has a portable ZIP release; macOS builds from
 source with the commands below.
 
@@ -16,20 +16,27 @@ prefers the built-in `/usr/bin/ssh`. **Close to tray** uses the macOS menu bar;
 click the Porter icon for **Show Porter** and **Exit Porter**.
 
 1. Choose **Add remote**, then enter an SSH alias or a custom host and username.
-2. Add a port. **Remote port** is the service on the SSH server's `127.0.0.1`;
-   **Local port** is the port on this computer's `127.0.0.1`.
+2. Add a port. **Remote port** is the port on the SSH server's `127.0.0.1`;
+   **Local port** is the port on this computer's `127.0.0.1`. The arrow between them
+   points to where clients connect: **→** (default, `ssh -L`) makes the remote port
+   reachable locally, **←** (`ssh -R`) makes the local port reachable on the server.
+   Click the arrow to switch while the tunnel is stopped.
 3. Choose **Start**. Review a new host's fingerprint against a trusted source.
-4. Connect your client to `127.0.0.1:<Local port>` after the row says **Forwarding**.
+4. Connect your client to `127.0.0.1:<Local port>` after the row says **Forwarding**,
+   or for a **←** row, to `127.0.0.1:<Remote port>` on the server.
 
 Each forward occupies one table row. Edit its service label directly; use the row's
-**…** menu for **Details**, **Copy local address**, and **Auto reconnect**.
+**…** menu for **Details**, **Copy local address** (**Copy remote address** for **←**
+rows), and **Auto reconnect**.
 **Remove port** is beside **Start** and is available when the tunnel is stopped.
 Click a status to open its details. The remote's **…** menu contains editing,
 **Forget password**, and remote removal. **Settings** contains **Refresh SSH config**
 and **Close to tray**.
 
-Forwarding confirms that the managed SSH process owns the local listener. It does
-not confirm that the remote application is reachable or healthy. **Details** contains
+Forwarding confirms that the managed SSH process owns the local listener. For **←**
+rows it means SSH reported that the server accepted the remote listener; those tunnels
+run SSH with `-v`, so their details are more verbose. It does not confirm that the
+forwarded application is reachable or healthy. **Details** contains
 the original SSH diagnostic tail and **Copy details**. Stop is asynchronous; a row
 stays in Stopping if cleanup has not completed.
 

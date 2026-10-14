@@ -1,4 +1,4 @@
-use crate::config::SshTarget;
+use crate::config::{Forward, PortConfig, SshTarget};
 use std::{
     path::PathBuf,
     process::{Command, Stdio},
@@ -57,10 +57,13 @@ fn target_args(target: &SshTarget, args: &mut Vec<String>) {
     }
     args.extend(["--".into(), target.destination().into()]);
 }
-pub fn args(target: &SshTarget, forward: Option<(u16, u16)>) -> Vec<String> {
+pub fn args(target: &SshTarget, forward: Option<&PortConfig>) -> Vec<String> {
     let mut args = vec!["-N".into(), "-T".into()];
-    if forward.is_none() {
-        args.push("-G".into());
+    match forward.map(|port| port.direction) {
+        None => args.push("-G".into()),
+        // The server's confirmation of a remote listener is only logged at debug level.
+        Some(Forward::Remote) => args.push("-v".into()),
+        Some(Forward::Local) => {}
     }
     for option in [
         "ExitOnForwardFailure=yes",
@@ -84,8 +87,12 @@ pub fn args(target: &SshTarget, forward: Option<(u16, u16)>) -> Vec<String> {
     ] {
         args.extend(["-o".into(), option.into()]);
     }
-    if let Some((local, remote)) = forward {
-        args.extend(["-L".into(), format!("127.0.0.1:{local}:127.0.0.1:{remote}")]);
+    if let Some(port) = forward {
+        let (local, remote) = (port.local_port, port.remote_port);
+        args.extend(match port.direction {
+            Forward::Local => ["-L".into(), format!("127.0.0.1:{local}:127.0.0.1:{remote}")],
+            Forward::Remote => ["-R".into(), format!("127.0.0.1:{remote}:127.0.0.1:{local}")],
+        });
     }
     target_args(target, &mut args);
     args
@@ -93,14 +100,14 @@ pub fn args(target: &SshTarget, forward: Option<(u16, u16)>) -> Vec<String> {
 pub fn command(
     executable: &std::path::Path,
     target: &SshTarget,
-    forward: Option<(u16, u16)>,
+    forward: Option<&PortConfig>,
 ) -> Command {
     bound_command(executable, target, forward, None)
 }
 pub fn bound_command(
     executable: &std::path::Path,
     target: &SshTarget,
-    forward: Option<(u16, u16)>,
+    forward: Option<&PortConfig>,
     endpoint: Option<&Endpoint>,
 ) -> Command {
     let mut c = Command::new(executable);
@@ -187,6 +194,14 @@ mod tests {
             2222
         );
     }
+    fn port(direction: Forward) -> PortConfig {
+        PortConfig {
+            remote_port: 80,
+            local_port: 8080,
+            direction,
+            ..PortConfig::new(crate::config::PortId::new(1).unwrap())
+        }
+    }
     #[test]
     fn target_is_after_option_delimiter() {
         let a = args(
@@ -195,10 +210,23 @@ mod tests {
                 username: Some("u".into()),
                 port: Some(2222),
             },
-            Some((8080, 80)),
+            Some(&port(Forward::Local)),
         );
         assert_eq!(&a[a.len() - 2..], ["--", "::1"]);
         assert!(a.contains(&"-l".into()));
         assert!(a.contains(&"StrictHostKeyChecking=ask".into()));
+    }
+    #[test]
+    fn forward_direction_selects_listener_side() {
+        let target = SshTarget::Config {
+            alias: "host".into(),
+            host_name: None,
+        };
+        let local = args(&target, Some(&port(Forward::Local)));
+        assert!(local.contains(&"-L".into()) && !local.contains(&"-v".into()));
+        assert!(local.contains(&"127.0.0.1:8080:127.0.0.1:80".into()));
+        let remote = args(&target, Some(&port(Forward::Remote)));
+        assert!(remote.contains(&"-R".into()) && remote.contains(&"-v".into()));
+        assert!(remote.contains(&"127.0.0.1:80:127.0.0.1:8080".into()));
     }
 }
