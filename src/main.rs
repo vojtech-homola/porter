@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod app;
 mod icon;
+mod theme;
 use porter::platform::activation as single_instance;
 mod tray;
 mod ui;
@@ -74,6 +75,7 @@ fn main() -> eframe::Result {
         "Porter",
         options,
         Box::new(move |cc| {
+            theme::apply(&cc.egui_ctx);
             Ok(Box::new(app::PorterApp::new(
                 path,
                 instance,

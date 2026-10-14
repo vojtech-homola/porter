@@ -23,6 +23,7 @@ impl TrayController {
         let icon = TrayIconBuilder::new()
             .with_tooltip("Porter")
             .with_icon(crate::icon::tray_icon()?)
+            .with_icon_as_template(cfg!(target_os = "macos"))
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(cfg!(target_os = "macos"))
             .build()

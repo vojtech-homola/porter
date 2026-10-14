@@ -182,10 +182,9 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 
 There are no GitHub Actions runners or checked-in SSH integration harnesses.
 
-Artwork is generated from `assets/porter-icon.png`. To regenerate checked-in PNG/ICO
-files, install Pillow in your Python environment (`python -m pip install Pillow`),
-then run `python scripts/generate_icons.py`. The executable embeds its icon and version
-resources using the Windows SDK resource compiler.
+Icons are drawn by `scripts/generate_icons.swift`. To regenerate the checked-in PNG/ICO
+files, run `swift scripts/generate_icons.swift` on macOS. The Windows executable embeds
+its icon and version resources using the Windows SDK resource compiler.
 
 For development inspection, see [AGENTS.md](AGENTS.md). Accessibility is enabled in
 ordinary builds; the optional inspection listener is not part of portable releases.

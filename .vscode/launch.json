@@ -5,10 +5,10 @@
       "name": "Debug Porter",
       "type": "lldb",
       "request": "launch",
-      "cargo": {
-        "args": ["build", "--locked", "--bin", "porter"],
-        "cwd": "${workspaceFolder}",
-        "problemMatcher": "$rustc"
+      "preLaunchTask": "Build Porter",
+      "program": "${workspaceFolder}/target/debug/porter",
+      "windows": {
+        "program": "${workspaceFolder}/target/debug/porter.exe"
       },
       "cwd": "${workspaceFolder}",
       "args": ["--config", "${workspaceFolder}/target/porter-debug.json"],

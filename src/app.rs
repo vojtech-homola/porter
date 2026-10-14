@@ -1,6 +1,7 @@
 use porter::platform::activation::{SingleInstanceGuard, SingleInstanceSignalPump};
 mod dialogs;
 use crate::{
+    theme,
     tray::{TrayCommand, TrayController},
     ui::{self, Action, RemoteEditor},
 };
@@ -385,51 +386,68 @@ impl eframe::App for PorterApp {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let snapshots = self.supervisor.snapshots();
         egui::CentralPanel::default()
-            .frame(egui::Frame::central_panel(ui.style()).inner_margin(16))
+            .frame(egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin {
+                left: 20,
+                right: 20,
+                top: 14,
+                bottom: 12,
+            }))
             .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.heading("Porter")
-                        .on_hover_text(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                    let add_remote = ui.add_enabled(
-                        self.config.is_some() && !self.closing,
-                        egui::Button::new("Add remote"),
-                    );
-                    if self.focus_add_remote {
-                        add_remote.request_focus();
-                        self.focus_add_remote = false;
-                    }
-                    if add_remote.clicked() {
-                        self.editor = Some(RemoteEditor::default());
-                    }
+                ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.menu_button("Settings", |ui| {
+                        let add_remote = ui.add_enabled(
+                            self.config.is_some() && !self.closing,
+                            theme::primary(ui, "Add remote"),
+                        );
+                        if self.focus_add_remote {
+                            add_remote.request_focus();
+                            self.focus_add_remote = false;
+                        }
+                        if add_remote.clicked() {
+                            self.editor = Some(RemoteEditor::default());
+                        }
+                        let settings = egui::Button::new("Settings").frame_when_inactive(false);
+                        egui::containers::menu::MenuButton::from_button(settings).ui(ui, |ui| {
                             if ui.button("Refresh SSH config").clicked() {
                                 self.discovery.refresh();
                                 ui.close();
                             }
                             if let Some(c) = &mut self.config
-                                && ui
-                                    .checkbox(&mut c.settings.minimize_to_tray, "Close to tray")
-                                    .changed()
+                                && theme::checkbox(
+                                    ui,
+                                    true,
+                                    &mut c.settings.minimize_to_tray,
+                                    "Close to tray",
+                                )
+                                .changed()
                             {
                                 self.tray_error = None;
                                 self.dirty();
                             }
                         });
-                        if self.persistence.saving.is_some() {
-                            ui.weak("Saving…");
+                        let status = if self.persistence.saving.is_some() {
+                            Some("Saving…")
                         } else if self.persistence.revision != self.persistence.saved_revision {
-                            ui.weak("Unsaved changes");
+                            Some("Unsaved changes")
+                        } else {
+                            None
+                        };
+                        if let Some(status) = status {
+                            ui.label(egui::RichText::new(status).size(12.0).weak());
                         }
                     });
                 });
+                ui.add_space(12.0);
+                let error = theme::palette(ui).error;
                 if self.config.is_none() {
-                    if let Some(error) = self.load_error.clone() {
-                        ui.colored_label(
-                        ui::error_color(ui),
-                        "Configuration recovery required. Writes and tunnel starts are blocked.",
-                    );
-                        ui.label(error);
+                    if let Some(message) = self.load_error.clone() {
+                        theme::banner(ui, error, |ui| {
+                            ui.strong(
+                                "Configuration recovery required. Writes and tunnel starts are blocked.",
+                            );
+                            ui.label(message);
+                        });
+                        ui.add_space(4.0);
                         ui.horizontal(|ui| {
                             if ui.button("Retry loading").clicked() {
                                 self.storage_action(StoreCommand::Load);
@@ -442,9 +460,12 @@ impl eframe::App for PorterApp {
                             }
                         });
                     } else {
-                        ui.spinner();
-                        ui.label("Loading configuration…");
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.weak("Loading configuration…");
+                        });
                     }
+                    ui.add_space(8.0);
                 }
                 for message in [
                     &self.discovery_error,
@@ -456,13 +477,14 @@ impl eframe::App for PorterApp {
                 .into_iter()
                 .flatten()
                 {
-                    ui.colored_label(ui::error_color(ui), message);
+                    theme::banner(ui, error, |ui| {
+                        ui.label(message);
+                    });
                 }
                 if self.persistence.error.is_some() && ui.button("Retry save").clicked() {
                     self.persistence.error = None;
                     self.save();
                 }
-                ui.separator();
                 let mut actions = vec![];
                 ui.add_enabled_ui(!self.closing, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {

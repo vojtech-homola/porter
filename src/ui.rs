@@ -1,8 +1,19 @@
-use eframe::egui::{self, Color32, RichText};
+use crate::theme;
+use eframe::egui::{self, Color32, RichText, vec2};
 use porter::{config::*, tunnel::*};
 use std::collections::HashMap;
 fn button(ui: &mut egui::Ui, label: &str, context: &str, enabled: bool) -> egui::Response {
-    let response = ui.add_enabled(enabled, egui::Button::new(label));
+    labeled(ui, egui::Button::new(label), label, context, enabled)
+}
+/// Adds a button whose accessible name carries its row context.
+fn labeled(
+    ui: &mut egui::Ui,
+    button: egui::Button,
+    label: &str,
+    context: &str,
+    enabled: bool,
+) -> egui::Response {
+    let response = ui.add_enabled(enabled, button);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
             egui::WidgetType::Button,
@@ -12,12 +23,53 @@ fn button(ui: &mut egui::Ui, label: &str, context: &str, enabled: bool) -> egui:
     });
     response
 }
-pub fn error_color(ui: &egui::Ui) -> Color32 {
-    if ui.visuals().dark_mode {
-        Color32::LIGHT_RED
-    } else {
-        Color32::from_rgb(170, 20, 20)
+fn icon_button(
+    ui: &mut egui::Ui,
+    icon: &str,
+    label: &str,
+    context: &str,
+    enabled: bool,
+) -> egui::Response {
+    let icon = egui::Button::new(icon)
+        .frame_when_inactive(false)
+        .min_size(vec2(26.0, 24.0));
+    ui.spacing_mut().button_padding.x = 4.0;
+    labeled(ui, icon, label, context, enabled).on_hover_text(label)
+}
+/// A frameless "⋯" button that opens a menu.
+fn options_menu(
+    ui: &mut egui::Ui,
+    label: String,
+    hover: &str,
+    contents: impl FnOnce(&mut egui::Ui),
+) {
+    let dots = egui::Button::new("")
+        .frame_when_inactive(false)
+        .min_size(vec2(26.0, 24.0));
+    let (response, _) = egui::containers::menu::MenuButton::from_button(dots).ui(ui, contents);
+    let color = ui.style().interact(&response).fg_stroke.color;
+    for dx in [-5.0, 0.0, 5.0] {
+        ui.painter()
+            .circle_filled(response.rect.center() + vec2(dx, 0.0), 1.6, color);
     }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+    response.on_hover_text(hover);
+}
+/// A rotating chevron for expanding and collapsing a remote.
+fn chevron(ui: &mut egui::Ui, expanded: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(22.0, 22.0), egui::Sense::click());
+    let openness = ui.ctx().animate_bool(response.id, expanded);
+    let visuals = ui.style().interact(&response);
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 5, visuals.weak_bg_fill);
+    }
+    let rotation = egui::emath::Rot2::from_angle(openness * std::f32::consts::FRAC_PI_2);
+    let points = [vec2(-2.0, -4.0), vec2(2.5, 0.0), vec2(-2.0, 4.0)]
+        .map(|p| rect.center() + rotation * p)
+        .to_vec();
+    ui.painter()
+        .line(points, egui::Stroke::new(1.6, visuals.fg_stroke.color));
+    response
 }
 pub fn status_label(status: TunnelStatus) -> &'static str {
     match status {
@@ -30,6 +82,40 @@ pub fn status_label(status: TunnelStatus) -> &'static str {
         TunnelStatus::ReconnectWaiting => "Retry pending",
     }
 }
+pub fn status_color(ui: &egui::Ui, status: TunnelStatus) -> Color32 {
+    let palette = theme::palette(ui);
+    match status {
+        TunnelStatus::Stopped => ui.visuals().weak_text_color(),
+        TunnelStatus::Listening => palette.success,
+        TunnelStatus::Failed => palette.error,
+        TunnelStatus::AwaitingUser => palette.accent,
+        TunnelStatus::Connecting | TunnelStatus::Stopping | TunnelStatus::ReconnectWaiting => {
+            palette.warning
+        }
+    }
+}
+/// A tinted pill with a status dot.
+pub fn status_pill(
+    ui: &mut egui::Ui,
+    text: &str,
+    color: Color32,
+    sense: egui::Sense,
+) -> egui::Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.into(), egui::FontId::proportional(12.5), color);
+    let size = vec2(galley.size().x + 28.0, 22.0);
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    if ui.is_rect_visible(rect) {
+        let tint = if response.hovered() { 0.26 } else { 0.14 };
+        let painter = ui.painter();
+        painter.rect_filled(rect, 11, color.gamma_multiply(tint));
+        painter.circle_filled(rect.left_center() + vec2(11.0, 0.0), 3.5, color);
+        let text_pos = rect.left_center() + vec2(19.0, -galley.size().y / 2.0);
+        painter.galley(text_pos, galley, color);
+    }
+    response
+}
 pub enum Action {
     Dirty,
     AddPort(RemoteId),
@@ -41,10 +127,12 @@ pub enum Action {
     Forget(RemoteId),
     Details(TunnelKey),
 }
+const ROW_HEIGHT: f32 = 30.0;
+const GAP: f32 = 8.0;
 // Fixed cells keep the headings and all remote groups aligned.
 fn cell<R>(ui: &mut egui::Ui, width: f32, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.allocate_ui_with_layout(
-        egui::vec2(width, 24.0),
+        vec2(width, ROW_HEIGHT),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.set_width(width);
@@ -52,6 +140,14 @@ fn cell<R>(ui: &mut egui::Ui, width: f32, contents: impl FnOnce(&mut egui::Ui) -
         },
     )
     .inner
+}
+fn card(ui: &egui::Ui) -> egui::Frame {
+    let palette = theme::palette(ui);
+    egui::Frame::new()
+        .fill(palette.card)
+        .stroke(egui::Stroke::new(1.0, palette.card_stroke))
+        .corner_radius(10)
+        .inner_margin(egui::Margin::symmetric(12, 8))
 }
 
 pub fn remote_rows(
@@ -61,89 +157,124 @@ pub fn remote_rows(
 ) -> Vec<Action> {
     let mut actions = vec![];
     if config.remotes.is_empty() {
-        ui.label("No remotes yet. Add a remote to get started.");
+        ui.add_space(72.0);
+        ui.vertical_centered(|ui| {
+            ui.weak("No remotes yet. Add a remote to get started.");
+        });
         return actions;
     }
-    let frame = egui::Frame::group(ui.style());
+    let frame = card(ui);
     let inset = frame.total_margin().left;
     let width = ui.available_width() - 2.0 * inset;
-    let service_width = (width - 84.0 * 3.0 - 145.0 - 64.0 - 28.0 - 12.0 * 6.0).max(90.0);
-    let widths = [84.0, 84.0, service_width, 145.0, 64.0, 84.0, 28.0];
+    // Remote port, arrow, local port, service, status, start/stop, remove, options.
+    let fixed = 76.0 + 14.0 + 76.0 + 150.0 + 68.0 + 26.0 + 26.0 + GAP * 7.0;
+    let service_width = (width - fixed).max(90.0);
+    let widths = [76.0, 14.0, 76.0, service_width, 150.0, 68.0, 26.0, 26.0];
     let headers = ui
         .horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
+            ui.spacing_mut().item_spacing.x = GAP;
             ui.add_space(inset);
-            let remote = cell(ui, widths[0], |ui| ui.weak("Remote port")).id;
-            let local = cell(ui, widths[1], |ui| ui.weak("Local port")).id;
-            let service = cell(ui, widths[2], |ui| ui.weak("Service")).id;
-            cell(ui, widths[3], |ui| ui.weak("Status"));
+            let heading = |ui: &mut egui::Ui, width: f32, text: &str| {
+                ui.allocate_ui_with_layout(
+                    vec2(width, 18.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_width(width);
+                        ui.label(RichText::new(text).size(12.0).weak())
+                    },
+                )
+                .inner
+                .id
+            };
+            let remote = heading(ui, widths[0], "Remote port");
+            ui.add_space(widths[1] + GAP);
+            let local = heading(ui, widths[2], "Local port");
+            let service = heading(ui, widths[3], "Service");
+            heading(ui, widths[4], "Status");
             [remote, local, service]
         })
         .inner;
     ui.add_space(2.0);
     for remote in &mut config.remotes {
         let name = remote.display_name();
-        let active = remote.ports.iter().any(|p| {
-            snapshots
-                .get(&TunnelKey {
-                    remote_id: remote.id,
-                    port_id: p.id,
-                })
-                .is_some_and(|s| s.active)
-        });
+        let active = remote
+            .ports
+            .iter()
+            .filter(|p| {
+                snapshots
+                    .get(&TunnelKey {
+                        remote_id: remote.id,
+                        port_id: p.id,
+                    })
+                    .is_some_and(|s| s.active)
+            })
+            .count();
         ui.push_id(remote.id, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(width);
                 ui.horizontal(|ui| {
+                    ui.set_min_height(ROW_HEIGHT);
                     let expanded = if remote.expanded { "Collapse" } else { "Expand" };
-                    let response = ui.small_button(if remote.expanded { "v" } else { ">" });
+                    let response = chevron(ui, remote.expanded);
                     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{expanded}: {name}")));
                     if response.on_hover_text(expanded).clicked() { remote.expanded = !remote.expanded; actions.push(Action::Dirty); }
-                    let title_width = (ui.available_width() - 110.0).max(40.0);
-                    cell(ui, title_width, |ui| ui.add(egui::Label::new(RichText::new(&name).strong()).truncate()))
-                        .on_hover_text(format!("{name}\n{}", remote.target.hint()));
+                    let title_width = (ui.available_width() - 210.0).max(40.0);
+                    let hint = remote.target.hint();
+                    cell(ui, title_width, |ui| {
+                        let title = ui.add(egui::Label::new(RichText::new(&name).strong().size(14.5)).truncate());
+                        ui.add(egui::Label::new(RichText::new(&hint).size(12.0).weak()).truncate());
+                        title
+                    })
+                    .on_hover_text(format!("{name}\n{hint}"));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let menu = ui.menu_button("…", |ui| {
-                            if button(ui, "Edit remote", &name, !active).clicked() { actions.push(Action::Edit(remote.id)); ui.close(); }
+                        options_menu(ui, format!("Remote options: {name}"), "Remote options", |ui| {
+                            if button(ui, "Edit remote", &name, active == 0).clicked() { actions.push(Action::Edit(remote.id)); ui.close(); }
                             if button(ui, "Forget password", &name, true).clicked() { actions.push(Action::Forget(remote.id)); ui.close(); }
                             ui.separator();
                             if button(ui, "Remove remote", &name, true).clicked() { actions.push(Action::RemoveRemote(remote.id)); ui.close(); }
                         });
-                        menu.response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Remote options: {name}")));
-                        menu.response.on_hover_text("Remote options");
-                        if button(ui, "Add port", &name, true).clicked() { actions.push(Action::AddPort(remote.id)); }
+                        let add = egui::Button::new("+ Add port").frame_when_inactive(false);
+                        if labeled(ui, add, "Add port", &name, true).clicked() { actions.push(Action::AddPort(remote.id)); }
+                        if active > 0 {
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(format!("{active} active")).size(12.0).color(theme::palette(ui).success));
+                        }
                     });
                 });
                 if remote.expanded {
-                    if remote.ports.is_empty() { ui.weak("No ports yet."); }
-                    egui::Grid::new("ports").num_columns(7).min_col_width(0.0).spacing([12.0, 4.0]).striped(true).show(ui, |ui| {
+                    if remote.ports.is_empty() {
+                        ui.add_space(2.0);
+                        ui.horizontal(|ui| { ui.add_space(30.0); ui.weak("No ports yet."); });
+                        ui.add_space(4.0);
+                    }
+                    egui::Grid::new("ports").num_columns(8).min_col_width(0.0).spacing([GAP, 0.0]).striped(true).show(ui, |ui| {
                         for port in &mut remote.ports {
                             let key = TunnelKey { remote_id: remote.id, port_id: port.id };
                             let snapshot = snapshots.get(&key).cloned().unwrap_or_default();
                             let context = format!("{name}, local port {}", port.local_port);
-                            for (column, value) in [&mut port.remote_port, &mut port.local_port].into_iter().enumerate() {
+                            for (column, value) in [(0, &mut port.remote_port), (2, &mut port.local_port)] {
                                 cell(ui, widths[column], |ui| ui.push_id((port.id, column), |ui| {
-                                    if ui.add_enabled(!snapshot.active, egui::DragValue::new(value).range(1..=65535).speed(1.0))
-                                        .labelled_by(headers[column]).changed() { actions.push(Action::Dirty); }
+                                    ui.add_enabled_ui(!snapshot.active, |ui| {
+                                        let field = egui::DragValue::new(value).range(1..=65535).speed(1.0);
+                                        if ui.add_sized([widths[column] - 8.0, 24.0], field)
+                                            .labelled_by(headers[column / 2]).changed() { actions.push(Action::Dirty); }
+                                    });
                                 }));
+                                if column == 0 {
+                                    cell(ui, widths[1], |ui| ui.weak("→"));
+                                }
                             }
-                            cell(ui, widths[2], |ui| ui.push_id((port.id, "label"), |ui| {
+                            cell(ui, widths[3], |ui| ui.push_id((port.id, "label"), |ui| {
                                 let mut value = port.label.clone().unwrap_or_default();
                                 if ui.add(egui::TextEdit::singleline(&mut value).desired_width(service_width).hint_text("—").frame(egui::Frame::NONE))
                                     .labelled_by(headers[2]).on_hover_text("Edit service label").changed() {
                                     port.label = (!value.is_empty()).then_some(value); actions.push(Action::Dirty);
                                 }
                             }));
-                            cell(ui, widths[3], |ui| {
-                                let status = status_label(snapshot.status);
-                                let color = match snapshot.status {
-                                    TunnelStatus::Stopped => ui.visuals().weak_text_color(),
-                                    TunnelStatus::Listening => if ui.visuals().dark_mode { Color32::LIGHT_GREEN } else { Color32::from_rgb(15,110,35) },
-                                    TunnelStatus::Failed => error_color(ui),
-                                    _ => ui.visuals().text_color(),
-                                };
-                                let status = snapshot.retry_in.map(|seconds| format!("Retry {}/5 · {seconds}s", snapshot.retry_count)).unwrap_or_else(|| status.into());
-                                let response = ui.add(egui::Button::new(RichText::new(&status).color(color)).frame(false));
+                            cell(ui, widths[4], |ui| {
+                                let color = status_color(ui, snapshot.status);
+                                let status = snapshot.retry_in.map(|seconds| format!("Retry {}/5 · {seconds}s", snapshot.retry_count)).unwrap_or_else(|| status_label(snapshot.status).into());
+                                let response = status_pill(ui, &status, color, egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                                 response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{context}: {status}. Open details")));
                                 let detail = snapshot.failure.as_ref().map(|f| f.message.as_str()).unwrap_or(
                                     if snapshot.status == TunnelStatus::Listening {
@@ -153,24 +284,27 @@ pub fn remote_rows(
                                     });
                                 if response.on_hover_text(detail).clicked() { actions.push(Action::Details(key)); }
                             });
-                            cell(ui, widths[4], |ui| {
+                            cell(ui, widths[5], |ui| {
+                                let size = vec2(widths[5], 0.0);
                                 if snapshot.active {
-                                    if button(ui, "Stop", &context, true).clicked() { actions.push(Action::Stop(key)); }
-                                } else if button(ui, if snapshot.status == TunnelStatus::Failed { "Retry" } else { "Start" }, &context, true).clicked() { actions.push(Action::Start(key)); }
+                                    if labeled(ui, egui::Button::new("Stop").min_size(size), "Stop", &context, true).clicked() { actions.push(Action::Stop(key)); }
+                                } else {
+                                    let label = if snapshot.status == TunnelStatus::Failed { "Retry" } else { "Start" };
+                                    let palette = theme::palette(ui);
+                                    let start = egui::Button::new(RichText::new(label).color(palette.accent_text)).fill(palette.accent.gamma_multiply(0.18)).min_size(size);
+                                    if labeled(ui, start, label, &context, true).clicked() { actions.push(Action::Start(key)); }
+                                }
                             });
-                            cell(ui, widths[5], |ui| ui.push_id((port.id, "remove"), |ui| {
-                                if button(ui, "Remove port", &context, !snapshot.active).clicked() { actions.push(Action::RemovePort(key)); }
+                            cell(ui, widths[6], |ui| ui.push_id((port.id, "remove"), |ui| {
+                                if icon_button(ui, "🗑", "Remove port", &context, !snapshot.active).clicked() { actions.push(Action::RemovePort(key)); }
                             }));
-                            cell(ui, widths[6], |ui| ui.push_id((port.id, "options"), |ui| {
-                                let menu = ui.menu_button("…", |ui| {
+                            cell(ui, widths[7], |ui| ui.push_id((port.id, "options"), |ui| {
+                                options_menu(ui, format!("Port options: {context}"), "Port options", |ui| {
                                     if snapshot.status == TunnelStatus::ReconnectWaiting && button(ui, "Retry now", &context, true).clicked() { actions.push(Action::Start(key)); ui.close(); }
                                     if button(ui, "Details", &context, true).clicked() { actions.push(Action::Details(key)); ui.close(); }
                                     if button(ui, "Copy local address", &context, true).clicked() { ui.ctx().copy_text(format!("127.0.0.1:{}", port.local_port)); ui.close(); }
-                                    if ui.add_enabled(!snapshot.active, egui::Checkbox::new(&mut port.auto_reconnect, "Auto reconnect")).changed() { actions.push(Action::Dirty); }
-
+                                    if theme::checkbox(ui, !snapshot.active, &mut port.auto_reconnect, "Auto reconnect").changed() { actions.push(Action::Dirty); }
                                 });
-                                menu.response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Port options: {context}")));
-                                menu.response.on_hover_text("Port options");
                             }));
                             ui.end_row();
                         }
@@ -178,7 +312,7 @@ pub fn remote_rows(
                 }
             });
         });
-        ui.add_space(8.0);
+        ui.add_space(10.0);
     }
     actions
 }
@@ -273,15 +407,45 @@ impl RemoteEditor {
             .auto_sized()
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.set_width(330.0);
-                ui.horizontal(|ui| {
-                    let alias = ui.radio_value(&mut self.alias_mode, true, "SSH alias");
-                    let custom = ui.radio_value(&mut self.alias_mode, false, "Custom host");
-                    if alias.changed() || custom.changed() {
-                        self.error = None;
-                    }
+                ui.set_width(340.0);
+                let segments = egui::Frame::new()
+                    .fill(ui.visuals().extreme_bg_color)
+                    .corner_radius(8)
+                    .inner_margin(3);
+                segments.show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        let width = (ui.available_width() - 2.0) / 2.0;
+                        for (mode, text) in [(true, "SSH alias"), (false, "Custom host")] {
+                            let selected = self.alias_mode == mode;
+                            let segment = if selected {
+                                let raised = if ui.visuals().dark_mode {
+                                    ui.visuals().widgets.inactive.weak_bg_fill
+                                } else {
+                                    theme::palette(ui).card
+                                };
+                                egui::Button::new(RichText::new(text).strong()).fill(raised)
+                            } else {
+                                egui::Button::new(RichText::new(text).weak())
+                                    .frame_when_inactive(false)
+                            };
+                            let response = ui.add_sized([width, 26.0], segment);
+                            response.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::WidgetType::RadioButton,
+                                    true,
+                                    selected,
+                                    text,
+                                )
+                            });
+                            if response.clicked() && !selected {
+                                self.alias_mode = mode;
+                                self.error = None;
+                            }
+                        }
+                    });
                 });
-                ui.add_space(8.0);
+                ui.add_space(12.0);
                 egui::Grid::new("remote_fields")
                     .num_columns(2)
                     .spacing([12.0, 8.0])
@@ -292,7 +456,7 @@ impl RemoteEditor {
                                 let has_choices = !entries.is_empty();
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.alias)
-                                        .desired_width(if has_choices { 218.0 } else { 250.0 }),
+                                        .desired_width(if has_choices { 204.0 } else { 250.0 }),
                                 )
                                 .labelled_by(label.id);
                                 if has_choices {
@@ -327,12 +491,16 @@ impl RemoteEditor {
                         editor_field(ui, "Label", &mut self.label, "Optional");
                     });
                 if let Some(error) = &self.error {
-                    ui.colored_label(error_color(ui), error);
+                    ui.add_space(8.0);
+                    theme::banner(ui, theme::palette(ui).error, |ui| {
+                        ui.label(error);
+                    });
                 }
-                ui.add_space(8.0);
+                ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(if editing { "Save" } else { "Add" }).clicked() {
+                        let confirm = theme::primary(ui, if editing { "Save" } else { "Add" });
+                        if ui.add(confirm).clicked() {
                             result = Some(true);
                         }
                         if ui.button("Cancel").clicked() {

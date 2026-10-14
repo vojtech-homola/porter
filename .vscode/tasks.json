@@ -10,6 +10,9 @@
         "cwd": "${workspaceFolder}"
       },
       "problemMatcher": ["$rustc"],
+      "presentation": {
+        "close": true
+      },
       "group": {
         "kind": "build",
         "isDefault": true

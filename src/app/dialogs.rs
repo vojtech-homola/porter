@@ -68,39 +68,68 @@ impl PorterApp {
             let mut open = true;
             egui::Window::new("Tunnel details")
                 .open(&mut open)
+                .default_width(460.0)
                 .show(ctx, |ui| {
                     if let Some(s) = snapshots.get(&key) {
-                        ui.label(format!(
-                            "Attempt {} · {}",
-                            s.attempt.0,
-                            ui::status_label(s.status)
-                        ));
+                        ui.horizontal(|ui| {
+                            let color = ui::status_color(ui, s.status);
+                            ui::status_pill(
+                                ui,
+                                ui::status_label(s.status),
+                                color,
+                                egui::Sense::hover(),
+                            );
+                            ui.weak(format!("Attempt {}", s.attempt.0));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.button("Copy details").clicked() {
+                                        ui.ctx().copy_text(format!(
+                                            "{}\n{}\n{}",
+                                            ui::status_label(s.status),
+                                            s.failure
+                                                .as_ref()
+                                                .map(|f| f.message.as_str())
+                                                .unwrap_or(""),
+                                            s.diagnostics
+                                        ));
+                                    }
+                                },
+                            );
+                        });
                         if let Some(e) = &s.endpoint {
-                            ui.label(format!("{}@{}:{}", e.user, e.host, e.port));
+                            ui.add_space(4.0);
+                            ui.label(
+                                egui::RichText::new(format!("{}@{}:{}", e.user, e.host, e.port))
+                                    .monospace(),
+                            );
                         }
                         if let Some(f) = &s.failure {
-                            ui.label(&f.message);
+                            ui.add_space(4.0);
+                            theme::banner(ui, theme::palette(ui).error, |ui| {
+                                ui.label(&f.message);
+                            });
                         }
-                        if ui.button("Copy details").clicked() {
-                            ui.ctx().copy_text(format!(
-                                "{}\n{}\n{}",
-                                ui::status_label(s.status),
-                                s.failure.as_ref().map(|f| f.message.as_str()).unwrap_or(""),
-                                s.diagnostics
-                            ));
-                        }
-                        egui::ScrollArea::vertical()
-                            .max_height(300.0)
+                        ui.add_space(6.0);
+                        egui::Frame::new()
+                            .fill(ui.visuals().code_bg_color)
+                            .corner_radius(8)
+                            .inner_margin(10)
                             .show(ui, |ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(&s.diagnostics).monospace(),
-                                    )
-                                    .selectable(true),
-                                );
+                                ui.set_width(ui.available_width());
+                                egui::ScrollArea::vertical()
+                                    .max_height(300.0)
+                                    .show(ui, |ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(&s.diagnostics).monospace(),
+                                            )
+                                            .selectable(true),
+                                        );
+                                    });
                             });
                     } else {
-                        ui.label("No connection attempt yet.");
+                        ui.weak("No connection attempt yet.");
                     }
                 });
             if !open {
@@ -108,17 +137,31 @@ impl PorterApp {
             }
         }
         if let Some(id) = self.confirm_remove {
-            egui::Window::new("Remove active remote?").collapsible(false).show(ctx,|ui|{
+            dialog("Remove active remote?").show(ctx, |ui| {
                 ui.label("This stops all tunnels for the remote before deleting its saved configuration.");
-                if ui.button("Stop tunnels and remove").clicked(){self.remove_remote(id);self.confirm_remove=None;}
-                if ui.button("Cancel removal").clicked(){self.confirm_remove=None;}
+                buttons(ui, |ui| {
+                    if ui.add(theme::danger(ui, "Stop tunnels and remove")).clicked() {
+                        self.remove_remote(id);
+                        self.confirm_remove = None;
+                    }
+                    if ui.button("Cancel removal").clicked() {
+                        self.confirm_remove = None;
+                    }
+                });
             });
         }
         if self.reset_confirm {
-            egui::Window::new("Reset configuration?").collapsible(false).show(ctx,|ui|{
+            dialog("Reset configuration?").show(ctx, |ui| {
                 ui.label("The original file will be preserved as a recovery backup. All saved remotes will be cleared.");
-                if ui.button("Preserve original and reset").clicked(){self.storage_action(StoreCommand::Reset);self.reset_confirm=false;}
-                if ui.button("Cancel reset").clicked(){self.reset_confirm=false;}
+                buttons(ui, |ui| {
+                    if ui.add(theme::danger(ui, "Preserve original and reset")).clicked() {
+                        self.storage_action(StoreCommand::Reset);
+                        self.reset_confirm = false;
+                    }
+                    if ui.button("Cancel reset").clicked() {
+                        self.reset_confirm = false;
+                    }
+                });
             });
         }
         let selected = snapshots
@@ -135,36 +178,53 @@ impl PorterApp {
             let mut open = true;
             let mut answer = None;
             let mut cancel = false;
-            egui::Window::new(if prompt.kind == PromptKind::Password {
+            dialog(if prompt.kind == PromptKind::Password {
                 "SSH password"
             } else {
                 "Review SSH host fingerprint"
             })
             .id(egui::Id::new(("auth", key, s.attempt.0, prompt.id)))
             .open(&mut open)
-            .collapsible(false)
             .show(ctx, |ui| {
                 if let Some(endpoint) = &s.endpoint {
                     ui.strong(format!(
                         "Connecting to {}@{}:{}",
                         endpoint.user, endpoint.host, endpoint.port
                     ));
+                    ui.add_space(4.0);
                 }
-                ui.label(&prompt.message);
                 if prompt.kind == PromptKind::Password {
+                    ui.label(&prompt.message);
+                    ui.add_space(4.0);
                     ui::field(ui, "Password", &mut self.password, true);
-                    if ui.button("Submit password").clicked() {
-                        answer = Some(Secret::take(&mut self.password));
-                    }
                 } else {
-                    ui.label("Verify this fingerprint using a trusted source before accepting.");
-                    if ui.button("Accept fingerprint").clicked() {
+                    egui::Frame::new()
+                        .fill(ui.visuals().code_bg_color)
+                        .corner_radius(8)
+                        .inner_margin(10)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(egui::RichText::new(&prompt.message).monospace());
+                        });
+                    ui.add_space(4.0);
+                    theme::banner(ui, theme::palette(ui).warning, |ui| {
+                        ui.label(
+                            "Verify this fingerprint using a trusted source before accepting.",
+                        );
+                    });
+                }
+                buttons(ui, |ui| {
+                    if prompt.kind == PromptKind::Password {
+                        if ui.add(theme::primary(ui, "Submit password")).clicked() {
+                            answer = Some(Secret::take(&mut self.password));
+                        }
+                    } else if ui.add(theme::primary(ui, "Accept fingerprint")).clicked() {
                         answer = Some(Secret::from_bytes(b"yes".to_vec()));
                     }
-                }
-                if ui.button("Cancel connection").clicked() {
-                    cancel = true;
-                }
+                    if ui.button("Cancel connection").clicked() {
+                        cancel = true;
+                    }
+                });
             });
             if answer.is_some() || cancel || !open {
                 self.send(SupervisorCommand::Answer {
@@ -179,11 +239,12 @@ impl PorterApp {
             self.clear_auth();
         }
         if self.closing && self.persistence.error.is_some() {
-            egui::Window::new("Unsaved configuration")
-                .collapsible(false)
-                .show(ctx, |ui| {
+            dialog("Unsaved configuration").show(ctx, |ui| {
+                theme::banner(ui, theme::palette(ui).error, |ui| {
                     ui.label(self.persistence.error.as_deref().unwrap_or_default());
-                    if ui.button("Retry saving").clicked() {
+                });
+                buttons(ui, |ui| {
+                    if ui.add(theme::primary(ui, "Retry saving")).clicked() {
                         self.persistence.error = None;
                         self.save();
                     }
@@ -194,6 +255,20 @@ impl PorterApp {
                         self.closing = false;
                     }
                 });
+            });
         }
     }
+}
+/// A fixed-width, centered dialog window.
+fn dialog(title: &str) -> egui::Window<'_> {
+    egui::Window::new(title)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .default_width(380.0)
+}
+/// A right-aligned row of dialog buttons, primary action first.
+fn buttons(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.add_space(12.0);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add);
 }
