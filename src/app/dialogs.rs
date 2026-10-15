@@ -52,6 +52,7 @@ impl PorterApp {
                                         expanded: true,
                                         next_port_id: 1,
                                         ports: vec![],
+                                        presets: vec![],
                                     });
                                     self.editor = None;
                                     self.dirty();
@@ -59,6 +60,45 @@ impl PorterApp {
                                 Err(e) => editor.error = Some(e),
                             }
                         }
+                    }
+                }
+                None => {}
+            }
+        }
+        if let Some(editor) = &mut self.preset_editor {
+            match editor.show(ctx) {
+                Some(false) => self.preset_editor = None,
+                Some(true) => {
+                    let name = editor.name.trim().to_owned();
+                    if name.is_empty() {
+                        editor.error = Some("Enter a preset name".into());
+                    } else {
+                        let moved: HashSet<_> = editor
+                            .ports
+                            .iter()
+                            .filter(|(_, _, checked)| *checked)
+                            .map(|(id, ..)| *id)
+                            .collect();
+                        // Moved ports keep their IDs, so their running tunnels are unaffected.
+                        if let Some(r) = self
+                            .config
+                            .as_mut()
+                            .and_then(|c| c.remotes.iter_mut().find(|r| r.id == editor.remote_id))
+                        {
+                            let (ports, kept) = std::mem::take(&mut r.ports)
+                                .into_iter()
+                                .partition(|p| moved.contains(&p.id));
+                            r.ports = kept;
+                            r.presets.push(PresetConfig {
+                                name,
+                                file: None,
+                                expanded: true,
+                                ports,
+                            });
+                            r.expanded = true;
+                            self.dirty();
+                        }
+                        self.preset_editor = None;
                     }
                 }
                 None => {}

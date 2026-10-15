@@ -69,9 +69,23 @@ pub struct RemoteConfig {
     pub next_port_id: u64,
     #[serde(default)]
     pub ports: Vec<PortConfig>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub presets: Vec<PresetConfig>,
 }
 fn yes() -> bool {
     true
+}
+/// A named set of ports loaded into a remote; its ports share the remote's port ID space.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PresetConfig {
+    pub name: String,
+    /// The JSON file the preset was loaded from or last saved to.
+    #[serde(default)]
+    pub file: Option<PathBuf>,
+    #[serde(default = "yes")]
+    pub expanded: bool,
+    #[serde(default)]
+    pub ports: Vec<PortConfig>,
 }
 
 impl RemoteConfig {
@@ -82,6 +96,15 @@ impl RemoteConfig {
         self.label()
             .map(str::to_owned)
             .unwrap_or_else(|| self.target.display_name())
+    }
+    /// Plain ports followed by every preset's ports.
+    pub fn all_ports(&self) -> impl Iterator<Item = &PortConfig> {
+        self.ports
+            .iter()
+            .chain(self.presets.iter().flat_map(|p| &p.ports))
+    }
+    pub fn port(&self, id: PortId) -> Option<&PortConfig> {
+        self.all_ports().find(|p| p.id == id)
     }
     pub fn allocate_port(&mut self) -> Result<PortId, String> {
         let id = PortId::new(self.next_port_id)?;
@@ -260,7 +283,7 @@ impl AppConfig {
             remote.target.validate()?;
             let mut ports = HashSet::new();
             let mut max_port = 0;
-            for port in &remote.ports {
+            for port in remote.all_ports() {
                 port.validate()?;
                 if !ports.insert(port.id) {
                     return Err(format!("Duplicate port ID {} in {}", port.id, remote.id));
@@ -396,6 +419,23 @@ mod tests {
         let port = c.remotes[0].ports[0].clone();
         c.remotes[0].ports.push(port);
         assert!(c.validate().is_err());
+    }
+    #[test]
+    fn preset_ports_share_the_remote_id_space() {
+        let (mut c, _) = decode(LEGACY.as_bytes()).unwrap();
+        let mut port = c.remotes[0].ports[0].clone();
+        c.remotes[0].presets.push(PresetConfig {
+            name: "Dev".into(),
+            file: None,
+            expanded: true,
+            ports: vec![port.clone()],
+        });
+        assert!(c.validate().is_err());
+        port.id = PortId::new(10).unwrap();
+        c.remotes[0].presets[0].ports = vec![port];
+        assert!(c.validate().is_err(), "counter must be above preset ports");
+        c.remotes[0].next_port_id = 11;
+        assert!(c.validate().is_ok());
     }
     #[test]
     fn future_schema_is_rejected() {

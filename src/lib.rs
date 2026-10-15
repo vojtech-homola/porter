@@ -2,6 +2,7 @@ pub mod auth;
 pub mod config;
 pub mod credentials;
 pub mod platform;
+pub mod preset;
 pub mod process;
 pub mod ssh;
 pub mod ssh_config;

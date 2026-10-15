@@ -3,12 +3,13 @@ mod dialogs;
 use crate::{
     theme,
     tray::{TrayCommand, TrayController},
-    ui::{self, Action, RemoteEditor},
+    ui::{self, Action, PresetEditor, RemoteEditor},
 };
 use eframe::egui;
 use porter::{
     auth::{PromptKind, Secret},
     config::*,
+    preset,
     ssh_config::{DiscoveryWorker, SshHostEntry},
     storage::{LoadOutcome, PersistenceState, StorageWorker, StoreCommand, StoreEvent},
     tunnel::*,
@@ -34,6 +35,7 @@ pub struct PorterApp {
     tray_error: Option<String>,
     persistence: PersistenceState,
     editor: Option<RemoteEditor>,
+    preset_editor: Option<PresetEditor>,
     details: Option<TunnelKey>,
     confirm_remove: Option<RemoteId>,
     removing: HashSet<RemoteId>,
@@ -70,6 +72,7 @@ impl PorterApp {
             tray_error: None,
             persistence: PersistenceState::default(),
             editor: None,
+            preset_editor: None,
             details: None,
             confirm_remove: None,
             removing: HashSet::new(),
@@ -146,9 +149,32 @@ impl PorterApp {
                 }
                 if let Some(c) = &self.config
                     && let Some(r) = c.remotes.iter().find(|r| r.id == key.remote_id)
-                    && let Some(p) = r.ports.iter().find(|p| p.id == key.port_id)
+                    && let Some(p) = r.port(key.port_id)
                 {
                     self.send(SupervisorCommand::Start(StartSpec::new(r, p)));
+                }
+            }
+            Action::StartPreset(id, index) => {
+                if self.closing || self.removing.contains(&id) {
+                    return;
+                }
+                let specs: Vec<_> = self
+                    .remote(id)
+                    .and_then(|r| {
+                        let ports = &r.presets.get(index)?.ports;
+                        Some(ports.iter().map(|p| StartSpec::new(r, p)).collect())
+                    })
+                    .unwrap_or_default();
+                for spec in specs {
+                    if !snapshots.get(&spec.key).is_some_and(|s| s.active) {
+                        self.send(SupervisorCommand::Start(spec));
+                    }
+                }
+            }
+            Action::StopPreset(id, index) => {
+                self.clear_auth();
+                for key in self.preset_keys(id, index) {
+                    self.send(SupervisorCommand::Stop { key, remove: false });
                 }
             }
             Action::Stop(key) => {
@@ -158,14 +184,21 @@ impl PorterApp {
             Action::Forget(id) => {
                 self.forget_password(id);
             }
-            Action::AddPort(id) => {
+            Action::AddPort(id, preset) => {
                 let result = self
                     .config
                     .as_mut()
                     .and_then(|c| c.remotes.iter_mut().find(|r| r.id == id))
                     .map(|r| {
-                        let id = r.allocate_port()?;
-                        r.ports.push(PortConfig::new(id));
+                        let port = PortConfig::new(r.allocate_port()?);
+                        match preset {
+                            Some(i) => {
+                                let preset = r.presets.get_mut(i).ok_or("Preset not found")?;
+                                preset.ports.push(port);
+                                preset.expanded = true;
+                            }
+                            None => r.ports.push(port),
+                        }
                         r.expanded = true;
                         Ok::<(), String>(())
                     });
@@ -197,6 +230,90 @@ impl PorterApp {
                     .and_then(|c| c.remotes.iter_mut().find(|r| r.id == key.remote_id))
                 {
                     r.ports.retain(|p| p.id != key.port_id);
+                    for preset in &mut r.presets {
+                        preset.ports.retain(|p| p.id != key.port_id);
+                    }
+                    self.dirty();
+                }
+            }
+            Action::NewPreset(id) => {
+                self.preset_editor = self.remote(id).map(PresetEditor::new);
+            }
+            Action::LoadPreset(id) => {
+                let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Porter preset", &["json"])
+                    .pick_file()
+                else {
+                    return;
+                };
+                let result = self
+                    .config
+                    .as_mut()
+                    .and_then(|c| c.remotes.iter_mut().find(|r| r.id == id))
+                    .map(|r| preset::load_into(r, &path).map(|()| r.expanded = true));
+                match result {
+                    Some(Ok(())) => {
+                        self.action_error = None;
+                        self.dirty();
+                    }
+                    Some(Err(e)) => self.action_error = Some(e),
+                    None => {}
+                }
+            }
+            Action::SavePreset(id, index, save_as) => {
+                let Some(preset) = self.remote(id).and_then(|r| r.presets.get(index)) else {
+                    return;
+                };
+                let path = match &preset.file {
+                    Some(file) if !save_as => Some(file.clone()),
+                    file => {
+                        let mut dialog = rfd::FileDialog::new()
+                            .add_filter("Porter preset", &["json"])
+                            .set_file_name(format!("{}.json", preset.name.trim()));
+                        if let Some(dir) = file.as_ref().and_then(|f| f.parent()) {
+                            dialog = dialog.set_directory(dir);
+                        }
+                        dialog.save_file()
+                    }
+                };
+                let Some(path) = path else {
+                    return;
+                };
+                if let Err(e) = preset::save(&path, preset) {
+                    self.action_error = Some(e);
+                    return;
+                }
+                self.action_error = None;
+                if let Some(preset) = self
+                    .config
+                    .as_mut()
+                    .and_then(|c| c.remotes.iter_mut().find(|r| r.id == id))
+                    .and_then(|r| r.presets.get_mut(index))
+                    && preset.file.as_ref() != Some(&path)
+                {
+                    preset.file = Some(path);
+                    self.dirty();
+                }
+            }
+            Action::RemovePreset(id, index) => {
+                let keys = self.preset_keys(id, index);
+                if keys
+                    .iter()
+                    .any(|k| snapshots.get(k).is_some_and(|s| s.active))
+                {
+                    return;
+                }
+                self.clear_auth();
+                for key in keys {
+                    self.send(SupervisorCommand::Stop { key, remove: true });
+                }
+                if let Some(r) = self
+                    .config
+                    .as_mut()
+                    .and_then(|c| c.remotes.iter_mut().find(|r| r.id == id))
+                    && index < r.presets.len()
+                {
+                    r.presets.remove(index);
                     self.dirty();
                 }
             }
@@ -210,6 +327,23 @@ impl PorterApp {
             Action::Details(key) => self.details = Some(key),
         }
     }
+    fn remote(&self, id: RemoteId) -> Option<&RemoteConfig> {
+        self.config.as_ref()?.remotes.iter().find(|r| r.id == id)
+    }
+    fn preset_keys(&self, id: RemoteId, index: usize) -> Vec<TunnelKey> {
+        self.remote(id)
+            .and_then(|r| r.presets.get(index))
+            .map(|p| {
+                p.ports
+                    .iter()
+                    .map(|port| TunnelKey {
+                        remote_id: id,
+                        port_id: port.id,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
     fn remove_remote(&mut self, id: RemoteId) {
         if !self.forget_password(id) {
             return;
@@ -220,7 +354,7 @@ impl PorterApp {
                 .iter()
                 .filter(|r| r.id == id)
                 .flat_map(|r| {
-                    r.ports.iter().map(move |p| TunnelKey {
+                    r.all_ports().map(move |p| TunnelKey {
                         remote_id: id,
                         port_id: p.id,
                     })
@@ -489,7 +623,10 @@ impl eframe::App for PorterApp {
                 ui.add_enabled_ui(!self.closing, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         if let Some(c) = &mut self.config {
-                            actions = ui::remote_rows(ui, c, &snapshots);
+                            let blocks = preset::blocks(c, |k| {
+                                snapshots.get(&k).is_some_and(|s| s.active)
+                            });
+                            actions = ui::remote_rows(ui, c, &snapshots, &blocks);
                         }
                     });
                 });

@@ -1,6 +1,6 @@
 use crate::theme;
 use eframe::egui::{self, Color32, RichText, vec2};
-use porter::{config::*, tunnel::*};
+use porter::{config::*, preset::Blocks, tunnel::*};
 use std::collections::HashMap;
 fn button(ui: &mut egui::Ui, label: &str, context: &str, enabled: bool) -> egui::Response {
     labeled(ui, egui::Button::new(label), label, context, enabled)
@@ -121,7 +121,8 @@ pub fn status_pill(
 }
 pub enum Action {
     Dirty,
-    AddPort(RemoteId),
+    /// Adds a port to the remote, or to its preset at the given index.
+    AddPort(RemoteId, Option<usize>),
     Edit(RemoteId),
     RemoveRemote(RemoteId),
     RemovePort(TunnelKey),
@@ -129,6 +130,21 @@ pub enum Action {
     Stop(TunnelKey),
     Forget(RemoteId),
     Details(TunnelKey),
+    NewPreset(RemoteId),
+    LoadPreset(RemoteId),
+    /// Saves to the preset's file; `true` always asks for a file.
+    SavePreset(RemoteId, usize, bool),
+    RemovePreset(RemoteId, usize),
+    StartPreset(RemoteId, usize),
+    StopPreset(RemoteId, usize),
+}
+/// What every port row needs besides the port itself.
+struct Rows<'a> {
+    widths: [f32; 8],
+    /// Heading ids that label the remote port, local port, and service fields.
+    headers: [egui::Id; 3],
+    snapshots: &'a HashMap<TunnelKey, TunnelSnapshot>,
+    blocks: &'a Blocks,
 }
 const ROW_HEIGHT: f32 = 30.0;
 const GAP: f32 = 8.0;
@@ -157,6 +173,7 @@ pub fn remote_rows(
     ui: &mut egui::Ui,
     config: &mut AppConfig,
     snapshots: &HashMap<TunnelKey, TunnelSnapshot>,
+    blocks: &Blocks,
 ) -> Vec<Action> {
     let mut actions = vec![];
     if config.remotes.is_empty() {
@@ -197,12 +214,17 @@ pub fn remote_rows(
             [remote, local, service]
         })
         .inner;
+    let rows = Rows {
+        widths,
+        headers,
+        snapshots,
+        blocks,
+    };
     ui.add_space(2.0);
     for remote in &mut config.remotes {
         let name = remote.display_name();
         let active = remote
-            .ports
-            .iter()
+            .all_ports()
             .filter(|p| {
                 snapshots
                     .get(&TunnelKey {
@@ -217,128 +239,495 @@ pub fn remote_rows(
                 ui.set_width(width);
                 ui.horizontal(|ui| {
                     ui.set_min_height(ROW_HEIGHT);
-                    let expanded = if remote.expanded { "Collapse" } else { "Expand" };
+                    let expanded = if remote.expanded {
+                        "Collapse"
+                    } else {
+                        "Expand"
+                    };
                     let response = chevron(ui, remote.expanded);
-                    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{expanded}: {name}")));
-                    if response.on_hover_text(expanded).clicked() { remote.expanded = !remote.expanded; actions.push(Action::Dirty); }
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::WidgetType::Button,
+                            true,
+                            format!("{expanded}: {name}"),
+                        )
+                    });
+                    if response.on_hover_text(expanded).clicked() {
+                        remote.expanded = !remote.expanded;
+                        actions.push(Action::Dirty);
+                    }
                     let title_width = (ui.available_width() - 210.0).max(40.0);
                     // The target line only adds information when a label replaces it as the title.
                     let hint = remote.label().map(|_| remote.target.hint());
                     cell(ui, title_width, |ui| {
-                        let title = ui.add(egui::Label::new(RichText::new(&name).strong().size(14.5)).truncate());
+                        let title = ui.add(
+                            egui::Label::new(RichText::new(&name).strong().size(14.5)).truncate(),
+                        );
                         if let Some(hint) = &hint {
-                            ui.add(egui::Label::new(RichText::new(hint).size(12.0).weak()).truncate());
+                            ui.add(
+                                egui::Label::new(RichText::new(hint).size(12.0).weak()).truncate(),
+                            );
                         }
                         title
                     })
-                    .on_hover_text(hint.map_or_else(|| name.clone(), |hint| format!("{name}\n{hint}")));
+                    .on_hover_text(
+                        hint.map_or_else(|| name.clone(), |hint| format!("{name}\n{hint}")),
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        options_menu(ui, format!("Remote options: {name}"), "Remote options", |ui| {
-                            if button(ui, "Edit remote", &name, active == 0).clicked() { actions.push(Action::Edit(remote.id)); ui.close(); }
-                            if button(ui, "Forget password", &name, true).clicked() { actions.push(Action::Forget(remote.id)); ui.close(); }
-                            ui.separator();
-                            if button(ui, "Remove remote", &name, true).clicked() { actions.push(Action::RemoveRemote(remote.id)); ui.close(); }
-                        });
+                        options_menu(
+                            ui,
+                            format!("Remote options: {name}"),
+                            "Remote options",
+                            |ui| {
+                                if button(ui, "Edit remote", &name, active == 0).clicked() {
+                                    actions.push(Action::Edit(remote.id));
+                                    ui.close();
+                                }
+                                if button(ui, "Forget password", &name, true).clicked() {
+                                    actions.push(Action::Forget(remote.id));
+                                    ui.close();
+                                }
+                                ui.separator();
+                                if button(ui, "New preset…", &name, true).clicked() {
+                                    actions.push(Action::NewPreset(remote.id));
+                                    ui.close();
+                                }
+                                if button(ui, "Load preset…", &name, true).clicked() {
+                                    actions.push(Action::LoadPreset(remote.id));
+                                    ui.close();
+                                }
+                                ui.separator();
+                                if button(ui, "Remove remote", &name, true).clicked() {
+                                    actions.push(Action::RemoveRemote(remote.id));
+                                    ui.close();
+                                }
+                            },
+                        );
                         let add = egui::Button::new("+ Add port").frame_when_inactive(false);
-                        if labeled(ui, add, "Add port", &name, true).clicked() { actions.push(Action::AddPort(remote.id)); }
+                        if labeled(ui, add, "Add port", &name, true).clicked() {
+                            actions.push(Action::AddPort(remote.id, None));
+                        }
                         if active > 0 {
                             ui.add_space(4.0);
-                            ui.label(RichText::new(format!("{active} active")).size(12.0).color(theme::palette(ui).success));
+                            ui.label(
+                                RichText::new(format!("{active} active"))
+                                    .size(12.0)
+                                    .color(theme::palette(ui).success),
+                            );
                         }
                     });
                 });
                 if remote.expanded {
-                    if remote.ports.is_empty() {
+                    if remote.ports.is_empty() && remote.presets.is_empty() {
                         ui.add_space(2.0);
-                        ui.horizontal(|ui| { ui.add_space(30.0); ui.weak("No ports yet."); });
+                        ui.horizontal(|ui| {
+                            ui.add_space(30.0);
+                            ui.weak("No ports yet.");
+                        });
                         ui.add_space(4.0);
                     }
-                    egui::Grid::new("ports").num_columns(8).min_col_width(0.0).spacing([GAP, 0.0]).striped(true).show(ui, |ui| {
-                        for port in &mut remote.ports {
-                            let key = TunnelKey { remote_id: remote.id, port_id: port.id };
-                            let snapshot = snapshots.get(&key).cloned().unwrap_or_default();
-                            let context = format!("{name}, local port {}", port.local_port);
-                            let (local, remote) = (port.local_port, port.remote_port);
-                            // The arrow points to the side where clients connect.
-                            let (arrow, label, mut hover) = match port.direction {
-                                Forward::Local => (RichText::new("→"), "Remote to local", format!("Remote port {remote} is reachable on this computer at 127.0.0.1:{local} (ssh -L).")),
-                                Forward::Remote => (RichText::new("←").color(theme::palette(ui).accent_text), "Local to remote", format!("Local port {local} is reachable on the remote at 127.0.0.1:{remote} (ssh -R).")),
-                            };
-                            hover.push_str(if snapshot.active { "\nStop the tunnel to change the direction." } else { "\nClick to reverse the direction." });
-                            for (column, value) in [(0, &mut port.remote_port), (2, &mut port.local_port)] {
-                                cell(ui, widths[column], |ui| ui.push_id((port.id, column), |ui| {
-                                    ui.add_enabled_ui(!snapshot.active, |ui| {
-                                        let field = egui::DragValue::new(value).range(1..=65535).speed(1.0);
-                                        if ui.add_sized([widths[column] - 8.0, 24.0], field)
-                                            .labelled_by(headers[column / 2]).changed() { actions.push(Action::Dirty); }
-                                    });
-                                }));
-                                if column == 0 {
-                                    cell(ui, widths[1], |ui| ui.push_id((port.id, "direction"), |ui| {
-                                        if icon_button(ui, arrow.clone(), label, &hover, &context, !snapshot.active).clicked() {
-                                            port.direction = match port.direction { Forward::Local => Forward::Remote, Forward::Remote => Forward::Local };
-                                            actions.push(Action::Dirty);
-                                        }
-                                    }));
-                                }
-                            }
-                            cell(ui, widths[3], |ui| ui.push_id((port.id, "label"), |ui| {
-                                let mut value = port.label.clone().unwrap_or_default();
-                                if ui.add(egui::TextEdit::singleline(&mut value).desired_width(service_width).hint_text("—").frame(egui::Frame::NONE))
-                                    .labelled_by(headers[2]).on_hover_text("Edit service label").changed() {
-                                    port.label = (!value.is_empty()).then_some(value); actions.push(Action::Dirty);
-                                }
-                            }));
-                            cell(ui, widths[4], |ui| {
-                                let color = status_color(ui, snapshot.status);
-                                let status = snapshot.retry_in.map(|seconds| format!("Retry {}/5 · {seconds}s", snapshot.retry_count)).unwrap_or_else(|| status_label(snapshot.status).into());
-                                let response = status_pill(ui, &status, color, egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{context}: {status}. Open details")));
-                                let detail = snapshot.failure.as_ref().map(|f| f.message.as_str()).unwrap_or(
-                                    if snapshot.status == TunnelStatus::Listening && port.direction == Forward::Remote {
-                                        "Tunnel is ready. Local service availability isn’t checked."
-                                    } else if snapshot.status == TunnelStatus::Listening {
-                                        "Tunnel is ready. Remote service availability isn’t checked."
-                                    } else {
-                                        "View tunnel details."
-                                    });
-                                if response.on_hover_text(detail).clicked() { actions.push(Action::Details(key)); }
-                            });
-                            cell(ui, widths[5], |ui| {
-                                let size = vec2(widths[5], 0.0);
-                                if snapshot.active {
-                                    if labeled(ui, egui::Button::new("Stop").min_size(size), "Stop", &context, true).clicked() { actions.push(Action::Stop(key)); }
-                                } else {
-                                    let label = if snapshot.status == TunnelStatus::Failed { "Retry" } else { "Start" };
-                                    let palette = theme::palette(ui);
-                                    let start = egui::Button::new(RichText::new(label).color(palette.accent_text)).fill(palette.accent.gamma_multiply(0.18)).min_size(size);
-                                    if labeled(ui, start, label, &context, true).clicked() { actions.push(Action::Start(key)); }
-                                }
-                            });
-                            cell(ui, widths[6], |ui| ui.push_id((port.id, "remove"), |ui| {
-                                if icon_button(ui, "🗑", "Remove port", "Remove port", &context, !snapshot.active).clicked() { actions.push(Action::RemovePort(key)); }
-                            }));
-                            cell(ui, widths[7], |ui| ui.push_id((port.id, "options"), |ui| {
-                                options_menu(ui, format!("Port options: {context}"), "Port options", |ui| {
-                                    if snapshot.status == TunnelStatus::ReconnectWaiting && button(ui, "Retry now", &context, true).clicked() { actions.push(Action::Start(key)); ui.close(); }
-                                    if button(ui, "Details", &context, true).clicked() { actions.push(Action::Details(key)); ui.close(); }
-                                    let (copy, address) = match port.direction {
-                                        Forward::Local => ("Copy local address", port.local_port),
-                                        Forward::Remote => ("Copy remote address", port.remote_port),
-                                    };
-                                    if button(ui, copy, &context, true).clicked() { ui.ctx().copy_text(format!("127.0.0.1:{address}")); ui.close(); }
-                                    if theme::checkbox(ui, !snapshot.active, &mut port.auto_reconnect, "Auto reconnect").changed() { actions.push(Action::Dirty); }
-                                });
-                            }));
-                            ui.end_row();
-                        }
-                    });
+                    port_grid(ui, &rows, &name, remote.id, &mut remote.ports, &mut actions);
+                    for (index, preset) in remote.presets.iter_mut().enumerate() {
+                        ui.push_id(("preset", index), |ui| {
+                            preset_section(ui, &rows, &name, remote.id, index, preset, &mut actions)
+                        });
+                    }
                 }
             });
         });
         ui.add_space(10.0);
     }
     actions
+}
+/// A preset's header with its whole-preset controls, followed by its ports.
+fn preset_section(
+    ui: &mut egui::Ui,
+    rows: &Rows,
+    remote_name: &str,
+    remote_id: RemoteId,
+    index: usize,
+    preset: &mut PresetConfig,
+    actions: &mut Vec<Action>,
+) {
+    let running = preset.ports.iter().any(|p| {
+        rows.snapshots
+            .get(&TunnelKey {
+                remote_id,
+                port_id: p.id,
+            })
+            .is_some_and(|s| s.active)
+    });
+    let context = format!("{}, {remote_name}", preset.name);
+    let accent = theme::palette(ui).accent;
+    ui.add_space(6.0);
+    // The box reaches into the card's padding (inner margin + stroke), so the rows stay
+    // aligned with the remote's own ports.
+    egui::Frame::new()
+        .fill(accent.gamma_multiply(0.07))
+        .stroke(egui::Stroke::new(1.0, accent.gamma_multiply(0.35)))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(8, 2))
+        .outer_margin(egui::Margin {
+            left: -9,
+            right: -9,
+            top: 0,
+            bottom: 0,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.set_min_height(ROW_HEIGHT);
+                let toggle = if preset.expanded {
+                    "Collapse"
+                } else {
+                    "Expand"
+                };
+                let response = chevron(ui, preset.expanded);
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::WidgetType::Button,
+                        true,
+                        format!("{toggle}: {context}"),
+                    )
+                });
+                if response.on_hover_text(toggle).clicked() {
+                    preset.expanded = !preset.expanded;
+                    actions.push(Action::Dirty);
+                }
+                let tag = ui.label(
+                    RichText::new("Preset")
+                        .size(12.0)
+                        .color(theme::palette(ui).accent_text),
+                );
+                let title_width = (ui.available_width() - 250.0).max(60.0);
+                cell(ui, title_width, |ui| {
+                    let field = egui::TextEdit::singleline(&mut preset.name)
+                        .desired_width((title_width * 0.5).min(200.0))
+                        .hint_text("Preset name")
+                        .frame(egui::Frame::NONE)
+                        .font(egui::TextStyle::Body);
+                    if ui
+                        .add(field)
+                        .labelled_by(tag.id)
+                        .on_hover_text("Edit preset name")
+                        .changed()
+                    {
+                        actions.push(Action::Dirty);
+                    }
+                    let (file, path) = match &preset.file {
+                        Some(path) => (
+                            path.file_name().map_or_else(
+                                || path.display().to_string(),
+                                |f| f.to_string_lossy().into_owned(),
+                            ),
+                            path.display().to_string(),
+                        ),
+                        None => ("Not saved".into(), "Not saved to a file".into()),
+                    };
+                    ui.add(egui::Label::new(RichText::new(file).size(12.0).weak()).truncate())
+                        .on_hover_text(path);
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    options_menu(
+                        ui,
+                        format!("Preset options: {context}"),
+                        "Preset options",
+                        |ui| {
+                            if button(ui, "Save to file", &context, true).clicked() {
+                                actions.push(Action::SavePreset(remote_id, index, false));
+                                ui.close();
+                            }
+                            if button(ui, "Save as…", &context, true).clicked() {
+                                actions.push(Action::SavePreset(remote_id, index, true));
+                                ui.close();
+                            }
+                            ui.separator();
+                            let remove = button(ui, "Remove preset", &context, !running)
+                                .on_disabled_hover_text("Stop the preset before removing it.");
+                            if remove.clicked() {
+                                actions.push(Action::RemovePreset(remote_id, index));
+                                ui.close();
+                            }
+                        },
+                    );
+                    let add = egui::Button::new("+ Add port").frame_when_inactive(false);
+                    if labeled(ui, add, "Add port", &context, true).clicked() {
+                        actions.push(Action::AddPort(remote_id, Some(index)));
+                    }
+                    let size = vec2(rows.widths[5], 0.0);
+                    if running {
+                        let stop = egui::Button::new("Stop all").min_size(size);
+                        if labeled(ui, stop, "Stop all", &context, true).clicked() {
+                            actions.push(Action::StopPreset(remote_id, index));
+                        }
+                    } else {
+                        let blocked = if preset.ports.is_empty() {
+                            Some("This preset has no ports.")
+                        } else {
+                            rows.blocks
+                                .presets
+                                .get(&(remote_id, index))
+                                .map(String::as_str)
+                        };
+                        let palette = theme::palette(ui);
+                        let start = egui::Button::new(
+                            RichText::new("Start all").color(palette.accent_text),
+                        )
+                        .fill(palette.accent.gamma_multiply(0.18))
+                        .min_size(size);
+                        let mut response =
+                            labeled(ui, start, "Start all", &context, blocked.is_none());
+                        if let Some(reason) = blocked {
+                            response = response.on_disabled_hover_text(reason);
+                        }
+                        if response.clicked() {
+                            actions.push(Action::StartPreset(remote_id, index));
+                        }
+                    }
+                });
+            });
+            if !preset.expanded {
+                return;
+            }
+            if preset.ports.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.add_space(30.0);
+                    ui.weak("No ports in this preset.");
+                });
+                ui.add_space(4.0);
+            }
+            port_grid(ui, rows, &context, remote_id, &mut preset.ports, actions);
+        });
+}
+fn port_grid(
+    ui: &mut egui::Ui,
+    rows: &Rows,
+    name: &str,
+    remote_id: RemoteId,
+    ports: &mut [PortConfig],
+    actions: &mut Vec<Action>,
+) {
+    egui::Grid::new("ports")
+        .num_columns(8)
+        .min_col_width(0.0)
+        .spacing([GAP, 0.0])
+        .striped(true)
+        .show(ui, |ui| {
+            for port in ports {
+                port_row(ui, rows, name, remote_id, port, actions);
+            }
+        });
+}
+fn port_row(
+    ui: &mut egui::Ui,
+    rows: &Rows,
+    name: &str,
+    remote_id: RemoteId,
+    port: &mut PortConfig,
+    actions: &mut Vec<Action>,
+) {
+    let (widths, headers) = (rows.widths, rows.headers);
+    let key = TunnelKey {
+        remote_id,
+        port_id: port.id,
+    };
+    let snapshot = rows.snapshots.get(&key).cloned().unwrap_or_default();
+    let context = format!("{name}, local port {}", port.local_port);
+    let (local, remote) = (port.local_port, port.remote_port);
+    // The arrow points to the side where clients connect.
+    let (arrow, label, mut hover) = match port.direction {
+        Forward::Local => (
+            RichText::new("→"),
+            "Remote to local",
+            format!(
+                "Remote port {remote} is reachable on this computer at 127.0.0.1:{local} (ssh -L)."
+            ),
+        ),
+        Forward::Remote => (
+            RichText::new("←").color(theme::palette(ui).accent_text),
+            "Local to remote",
+            format!(
+                "Local port {local} is reachable on the remote at 127.0.0.1:{remote} (ssh -R)."
+            ),
+        ),
+    };
+    hover.push_str(if snapshot.active {
+        "\nStop the tunnel to change the direction."
+    } else {
+        "\nClick to reverse the direction."
+    });
+    for (column, value) in [(0, &mut port.remote_port), (2, &mut port.local_port)] {
+        cell(ui, widths[column], |ui| {
+            ui.push_id((port.id, column), |ui| {
+                ui.add_enabled_ui(!snapshot.active, |ui| {
+                    let field = egui::DragValue::new(value).range(1..=65535).speed(1.0);
+                    if ui
+                        .add_sized([widths[column] - 8.0, 24.0], field)
+                        .labelled_by(headers[column / 2])
+                        .changed()
+                    {
+                        actions.push(Action::Dirty);
+                    }
+                });
+            })
+        });
+        if column == 0 {
+            cell(ui, widths[1], |ui| {
+                ui.push_id((port.id, "direction"), |ui| {
+                    if icon_button(ui, arrow.clone(), label, &hover, &context, !snapshot.active)
+                        .clicked()
+                    {
+                        port.direction = match port.direction {
+                            Forward::Local => Forward::Remote,
+                            Forward::Remote => Forward::Local,
+                        };
+                        actions.push(Action::Dirty);
+                    }
+                })
+            });
+        }
+    }
+    cell(ui, widths[3], |ui| {
+        ui.push_id((port.id, "label"), |ui| {
+            let mut value = port.label.clone().unwrap_or_default();
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut value)
+                        .desired_width(widths[3])
+                        .hint_text("—")
+                        .frame(egui::Frame::NONE),
+                )
+                .labelled_by(headers[2])
+                .on_hover_text("Edit service label")
+                .changed()
+            {
+                port.label = (!value.is_empty()).then_some(value);
+                actions.push(Action::Dirty);
+            }
+        })
+    });
+    cell(ui, widths[4], |ui| {
+        let color = status_color(ui, snapshot.status);
+        let status = snapshot
+            .retry_in
+            .map(|seconds| format!("Retry {}/5 · {seconds}s", snapshot.retry_count))
+            .unwrap_or_else(|| status_label(snapshot.status).into());
+        let response = status_pill(ui, &status, color, egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                true,
+                format!("{context}: {status}. Open details"),
+            )
+        });
+        let detail = snapshot
+            .failure
+            .as_ref()
+            .map(|f| f.message.as_str())
+            .unwrap_or(
+                if snapshot.status == TunnelStatus::Listening && port.direction == Forward::Remote {
+                    "Tunnel is ready. Local service availability isn’t checked."
+                } else if snapshot.status == TunnelStatus::Listening {
+                    "Tunnel is ready. Remote service availability isn’t checked."
+                } else {
+                    "View tunnel details."
+                },
+            );
+        if response.on_hover_text(detail).clicked() {
+            actions.push(Action::Details(key));
+        }
+    });
+    cell(ui, widths[5], |ui| {
+        let size = vec2(widths[5], 0.0);
+        if snapshot.active {
+            if labeled(
+                ui,
+                egui::Button::new("Stop").min_size(size),
+                "Stop",
+                &context,
+                true,
+            )
+            .clicked()
+            {
+                actions.push(Action::Stop(key));
+            }
+        } else {
+            let label = if snapshot.status == TunnelStatus::Failed {
+                "Retry"
+            } else {
+                "Start"
+            };
+            let palette = theme::palette(ui);
+            let start = egui::Button::new(RichText::new(label).color(palette.accent_text))
+                .fill(palette.accent.gamma_multiply(0.18))
+                .min_size(size);
+            let blocked = rows.blocks.ports.get(&key);
+            let mut response = labeled(ui, start, label, &context, blocked.is_none());
+            if let Some(reason) = blocked {
+                response = response.on_disabled_hover_text(reason);
+            }
+            if response.clicked() {
+                actions.push(Action::Start(key));
+            }
+        }
+    });
+    cell(ui, widths[6], |ui| {
+        ui.push_id((port.id, "remove"), |ui| {
+            if icon_button(
+                ui,
+                "🗑",
+                "Remove port",
+                "Remove port",
+                &context,
+                !snapshot.active,
+            )
+            .clicked()
+            {
+                actions.push(Action::RemovePort(key));
+            }
+        })
+    });
+    cell(ui, widths[7], |ui| {
+        ui.push_id((port.id, "options"), |ui| {
+            options_menu(
+                ui,
+                format!("Port options: {context}"),
+                "Port options",
+                |ui| {
+                    if snapshot.status == TunnelStatus::ReconnectWaiting
+                        && button(ui, "Retry now", &context, true).clicked()
+                    {
+                        actions.push(Action::Start(key));
+                        ui.close();
+                    }
+                    if button(ui, "Details", &context, true).clicked() {
+                        actions.push(Action::Details(key));
+                        ui.close();
+                    }
+                    let (copy, address) = match port.direction {
+                        Forward::Local => ("Copy local address", port.local_port),
+                        Forward::Remote => ("Copy remote address", port.remote_port),
+                    };
+                    if button(ui, copy, &context, true).clicked() {
+                        ui.ctx().copy_text(format!("127.0.0.1:{address}"));
+                        ui.close();
+                    }
+                    if theme::checkbox(
+                        ui,
+                        !snapshot.active,
+                        &mut port.auto_reconnect,
+                        "Auto reconnect",
+                    )
+                    .changed()
+                    {
+                        actions.push(Action::Dirty);
+                    }
+                },
+            );
+        })
+    });
+    ui.end_row();
 }
 pub struct RemoteEditor {
     pub remote_id: Option<RemoteId>,
@@ -637,6 +1026,90 @@ impl RemoteEditor {
         }
     }
 }
+/// Creates a preset in a remote, optionally moving some of its existing ports into it.
+pub struct PresetEditor {
+    pub remote_id: RemoteId,
+    pub name: String,
+    /// The remote's plain ports, each with whether to move it into the preset.
+    pub ports: Vec<(PortId, String, bool)>,
+    pub error: Option<String>,
+}
+impl PresetEditor {
+    pub fn new(remote: &RemoteConfig) -> Self {
+        let ports = remote
+            .ports
+            .iter()
+            .map(|p| {
+                let arrow = match p.direction {
+                    Forward::Local => "→",
+                    Forward::Remote => "←",
+                };
+                let label = p
+                    .label
+                    .as_deref()
+                    .map(|l| format!(" · {l}"))
+                    .unwrap_or_default();
+                let text = format!("{} {arrow} {}{label}", p.remote_port, p.local_port);
+                (p.id, text, false)
+            })
+            .collect();
+        Self {
+            remote_id: remote.id,
+            name: format!("Preset {}", remote.presets.len() + 1),
+            ports,
+            error: None,
+        }
+    }
+    /// Returns Some(true) for Create, Some(false) for Cancel.
+    pub fn show(&mut self, ctx: &egui::Context) -> Option<bool> {
+        let mut open = true;
+        let mut result = None;
+        egui::Window::new("New preset")
+            .id(egui::Id::new("preset_editor"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .auto_sized()
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_width(340.0);
+                egui::Grid::new("preset_fields")
+                    .num_columns(2)
+                    .spacing([12.0, 8.0])
+                    .show(ui, |ui| editor_field(ui, "Name", &mut self.name, ""));
+                if !self.ports.is_empty() {
+                    ui.add_space(10.0);
+                    ui.label(RichText::new("Move existing ports into the preset").weak());
+                    ui.add_space(2.0);
+                    for (_, text, checked) in &mut self.ports {
+                        theme::checkbox(ui, true, checked, text);
+                    }
+                }
+                if let Some(error) = &self.error {
+                    ui.add_space(8.0);
+                    theme::banner(ui, theme::palette(ui).error, |ui| {
+                        ui.label(error);
+                    });
+                }
+                ui.add_space(14.0);
+                // The row keeps the right-to-left layout from taking the window's full height.
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(theme::primary(ui, "Create")).clicked() {
+                            result = Some(true);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            result = Some(false);
+                        }
+                    });
+                });
+            });
+        if !open {
+            result = Some(false);
+        }
+        result
+    }
+}
 fn editor_field(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {
     let label = ui.label(label);
     ui.add(
@@ -680,13 +1153,19 @@ mod tests {
                     host_name: None,
                 },
                 expanded: true,
-                next_port_id: 2,
+                next_port_id: 3,
                 ports: vec![PortConfig::new(PortId::new(1).unwrap())],
+                presets: vec![PresetConfig {
+                    name: "Dev".into(),
+                    file: None,
+                    expanded: true,
+                    ports: vec![PortConfig::new(PortId::new(2).unwrap())],
+                }],
             }],
             ..Default::default()
         };
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            remote_rows(ui, &mut config, &HashMap::new());
+            remote_rows(ui, &mut config, &HashMap::new(), &Blocks::default());
         });
         // Headless tests do not upload textures to a renderer.
         output.textures_delta.clear();
@@ -704,6 +1183,12 @@ mod tests {
                 .iter()
                 .any(|label| label.contains("Start: Example, local port 8080"))
         );
+        for label in [
+            "Start all: Dev, Example",
+            "Start: Dev, Example, local port 8080",
+        ] {
+            assert!(labels.contains(&label), "{label}");
+        }
         for field in ["Remote port", "Local port"] {
             let label_ids: Vec<_> = tree
                 .nodes
@@ -742,6 +1227,7 @@ mod tests {
             expanded: true,
             next_port_id: 1,
             ports: vec![],
+            presets: vec![],
         };
         // Opening an existing custom target must preserve its mode and identity.
         assert_eq!(

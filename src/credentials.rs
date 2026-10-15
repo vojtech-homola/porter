@@ -191,6 +191,7 @@ mod tests {
                 expanded: true,
                 next_port_id: 1,
                 ports: vec![],
+                presets: vec![],
             }],
             saved_passwords: cache.state().passwords,
             ..AppConfig::default()
