@@ -58,6 +58,59 @@ fn options_menu(
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
     response.on_hover_text(hover);
 }
+/// A tinted chip with a bold arrow pointing to the side where clients connect; each
+/// direction has its own color so rows read at a glance, even while the tunnel runs.
+fn direction_button(
+    ui: &mut egui::Ui,
+    direction: Forward,
+    label: &str,
+    hover: &str,
+    context: &str,
+    enabled: bool,
+) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(vec2(26.0, 24.0), egui::Sense::hover());
+    // The remote port field leaves 8 points free on its right; center the chip between
+    // the two port fields rather than in its own column.
+    let rect = rect.translate(vec2(-4.0, 0.0));
+    let response = ui.interact(rect, ui.id().with("direction"), egui::Sense::click());
+    let palette = theme::palette(ui);
+    let (color, sign) = match direction {
+        Forward::Local => (palette.accent_text, 1.0),
+        Forward::Remote => (palette.warning, -1.0),
+    };
+    let tint = if enabled && response.hovered() {
+        0.32
+    } else {
+        0.18
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 5, color.gamma_multiply(tint));
+    let stroke = egui::Stroke::new(2.0, color);
+    let c = rect.center();
+    let tip = c + vec2(6.0 * sign, 0.0);
+    painter.line_segment([c - vec2(6.0 * sign, 0.0), tip], stroke);
+    painter.line(
+        vec![
+            tip + vec2(-4.5 * sign, -4.5),
+            tip,
+            tip + vec2(-4.5 * sign, 4.5),
+        ],
+        stroke,
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            enabled,
+            format!("{label}: {context}"),
+        )
+    });
+    let response = response.on_hover_text(hover);
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response.on_hover_cursor(egui::CursorIcon::NotAllowed)
+    }
+}
 /// A rotating chevron for expanding and collapsing a remote.
 fn chevron(ui: &mut egui::Ui, expanded: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(22.0, 22.0), egui::Sense::click());
@@ -535,16 +588,14 @@ fn port_row(
     let context = format!("{name}, local port {}", port.local_port);
     let (local, remote) = (port.local_port, port.remote_port);
     // The arrow points to the side where clients connect.
-    let (arrow, label, mut hover) = match port.direction {
+    let (label, mut hover) = match port.direction {
         Forward::Local => (
-            RichText::new("→"),
             "Remote to local",
             format!(
                 "Remote port {remote} is reachable on this computer at 127.0.0.1:{local} (ssh -L)."
             ),
         ),
         Forward::Remote => (
-            RichText::new("←").color(theme::palette(ui).accent_text),
             "Local to remote",
             format!(
                 "Local port {local} is reachable on the remote at 127.0.0.1:{remote} (ssh -R)."
@@ -574,8 +625,10 @@ fn port_row(
         if column == 0 {
             cell(ui, widths[1], |ui| {
                 ui.push_id((port.id, "direction"), |ui| {
-                    if icon_button(ui, arrow.clone(), label, &hover, &context, !snapshot.active)
+                    let enabled = !snapshot.active;
+                    if direction_button(ui, port.direction, label, &hover, &context, enabled)
                         .clicked()
+                        && enabled
                     {
                         port.direction = match port.direction {
                             Forward::Local => Forward::Remote,
@@ -969,7 +1022,11 @@ impl RemoteEditor {
             let color = ui.style().interact(&toggle).fg_stroke.color;
             let c = toggle.rect.center();
             ui.painter().add(egui::Shape::convex_polygon(
-                vec![c + vec2(-4.0, -2.0), c + vec2(4.0, -2.0), c + vec2(0.0, 3.0)],
+                vec![
+                    c + vec2(-4.0, -2.0),
+                    c + vec2(4.0, -2.0),
+                    c + vec2(0.0, 3.0),
+                ],
                 color,
                 egui::Stroke::NONE,
             ));
@@ -994,20 +1051,25 @@ impl RemoteEditor {
                 .show(|ui| {
                     // A solid bar stays visible whenever items are hidden, not only on hover.
                     ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
-                    egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
-                        for (i, alias) in matches.iter().enumerate() {
-                            let item = ui.add(
-                                egui::Button::selectable(self.alias_highlight == Some(i), *alias)
+                    egui::ScrollArea::vertical()
+                        .max_height(200.0)
+                        .show(ui, |ui| {
+                            for (i, alias) in matches.iter().enumerate() {
+                                let item = ui.add(
+                                    egui::Button::selectable(
+                                        self.alias_highlight == Some(i),
+                                        *alias,
+                                    )
                                     .min_size(egui::vec2(ui.available_width(), 0.0)),
-                            );
-                            if moved && self.alias_highlight == Some(i) {
-                                item.scroll_to_me(None);
+                                );
+                                if moved && self.alias_highlight == Some(i) {
+                                    item.scroll_to_me(None);
+                                }
+                                if item.clicked() {
+                                    picked = Some(*alias);
+                                }
                             }
-                            if item.clicked() {
-                                picked = Some(*alias);
-                            }
-                        }
-                    });
+                        });
                 });
         }
         if let Some(alias) = picked {

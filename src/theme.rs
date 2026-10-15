@@ -3,6 +3,7 @@ use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Shadow,
     Stroke, TextStyle, Theme, vec2,
 };
+use porter::config::ThemeMode;
 use std::{path::PathBuf, sync::Arc};
 
 /// Colors that egui's visuals don't name.
@@ -43,6 +44,18 @@ fn palette_for(dark: bool) -> Palette {
             warning: Color32::from_rgb(176, 100, 0),
             error: Color32::from_rgb(190, 32, 32),
         }
+    }
+}
+
+/// Applies the saved theme choice; cheap enough to call every frame.
+pub fn set_mode(ctx: &egui::Context, mode: ThemeMode) {
+    let preference = match mode {
+        ThemeMode::System => egui::ThemePreference::System,
+        ThemeMode::Light => egui::ThemePreference::Light,
+        ThemeMode::Dark => egui::ThemePreference::Dark,
+    };
+    if ctx.options(|o| o.theme_preference) != preference {
+        ctx.set_theme(preference);
     }
 }
 

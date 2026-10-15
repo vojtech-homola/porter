@@ -376,6 +376,9 @@ impl eframe::App for PorterApp {
         if self.exit_ready {
             return;
         }
+        if let Some(c) = &self.config {
+            theme::set_mode(ctx, c.settings.theme);
+        }
         for event in self.storage.events() {
             match event {
                 StoreEvent::Loaded(outcome) => match outcome {
@@ -557,6 +560,29 @@ impl eframe::App for PorterApp {
                             {
                                 self.tray_error = None;
                                 self.dirty();
+                            }
+                            if let Some(c) = &mut self.config {
+                                ui.separator();
+                                let changed = ui
+                                    .horizontal(|ui| {
+                                        ui.label("Theme");
+                                        let mut changed = false;
+                                        for (mode, label) in [
+                                            (ThemeMode::System, "System"),
+                                            (ThemeMode::Light, "Light"),
+                                            (ThemeMode::Dark, "Dark"),
+                                        ] {
+                                            changed |= ui
+                                                .selectable_value(&mut c.settings.theme, mode, label)
+                                                .changed();
+                                        }
+                                        changed
+                                    })
+                                    .inner;
+                                if changed {
+                                    theme::set_mode(ui.ctx(), c.settings.theme);
+                                    self.dirty();
+                                }
                             }
                         });
                         let status = if self.persistence.saving.is_some() {
