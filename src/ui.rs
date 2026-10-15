@@ -222,13 +222,16 @@ pub fn remote_rows(
                     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{expanded}: {name}")));
                     if response.on_hover_text(expanded).clicked() { remote.expanded = !remote.expanded; actions.push(Action::Dirty); }
                     let title_width = (ui.available_width() - 210.0).max(40.0);
-                    let hint = remote.target.hint();
+                    // The target line only adds information when a label replaces it as the title.
+                    let hint = remote.label().map(|_| remote.target.hint());
                     cell(ui, title_width, |ui| {
                         let title = ui.add(egui::Label::new(RichText::new(&name).strong().size(14.5)).truncate());
-                        ui.add(egui::Label::new(RichText::new(&hint).size(12.0).weak()).truncate());
+                        if let Some(hint) = &hint {
+                            ui.add(egui::Label::new(RichText::new(hint).size(12.0).weak()).truncate());
+                        }
                         title
                     })
-                    .on_hover_text(format!("{name}\n{hint}"));
+                    .on_hover_text(hint.map_or_else(|| name.clone(), |hint| format!("{name}\n{hint}")));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         options_menu(ui, format!("Remote options: {name}"), "Remote options", |ui| {
                             if button(ui, "Edit remote", &name, active == 0).clicked() { actions.push(Action::Edit(remote.id)); ui.close(); }
@@ -342,6 +345,11 @@ pub struct RemoteEditor {
     pub label: String,
     pub alias_mode: bool,
     pub alias: String,
+    /// Alias suggestions are shown after typing and hidden again once one is picked.
+    alias_suggest: bool,
+    /// The arrow button lists every alias instead of only the ones matching the text.
+    alias_show_all: bool,
+    alias_highlight: Option<usize>,
     pub host: String,
     pub username: String,
     pub ssh_port: String,
@@ -354,6 +362,9 @@ impl Default for RemoteEditor {
             label: String::new(),
             alias_mode: true,
             alias: String::new(),
+            alias_suggest: false,
+            alias_show_all: false,
+            alias_highlight: None,
             host: String::new(),
             username: String::new(),
             ssh_port: String::new(),
@@ -473,36 +484,7 @@ impl RemoteEditor {
                     .show(ui, |ui| {
                         if self.alias_mode {
                             let label = ui.label("Alias");
-                            ui.horizontal(|ui| {
-                                let has_choices = !entries.is_empty();
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.alias)
-                                        .desired_width(if has_choices { 204.0 } else { 250.0 }),
-                                )
-                                .labelled_by(label.id);
-                                if has_choices {
-                                    let picker = egui::ComboBox::from_id_salt("alias_picker")
-                                        .selected_text("")
-                                        .width(24.0)
-                                        .show_ui(ui, |ui| {
-                                            for entry in entries {
-                                                ui.selectable_value(
-                                                    &mut self.alias,
-                                                    entry.alias.clone(),
-                                                    &entry.alias,
-                                                );
-                                            }
-                                        });
-                                    picker.response.widget_info(|| {
-                                        egui::WidgetInfo::labeled(
-                                            egui::WidgetType::ComboBox,
-                                            true,
-                                            "Choose SSH alias",
-                                        )
-                                    });
-                                    picker.response.on_hover_text("Choose SSH alias");
-                                }
-                            });
+                            ui.horizontal(|ui| self.alias_field(ui, label.id, entries));
                             ui.end_row();
                         } else {
                             editor_field(ui, "Host", &mut self.host, "");
@@ -534,6 +516,125 @@ impl RemoteEditor {
             result = Some(false);
         }
         result
+    }
+    /// Alias text field with a dropdown of configured aliases: typing lists those that start
+    /// with the typed text, the arrow button lists all. Arrow keys move the highlight and
+    /// Enter picks it; a click picks too.
+    fn alias_field(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: egui::Id,
+        entries: &[porter::ssh_config::SshHostEntry],
+    ) {
+        let id = egui::Id::new("alias_field");
+        // Read focus before the field runs: a click on a suggestion takes focus from the
+        // field in this same frame, and the popup must still be there to receive it.
+        let focused = ui.memory(|m| m.has_focus(id));
+        let typed = self.alias.trim().to_lowercase();
+        let matches: Vec<&str> = entries
+            .iter()
+            .map(|e| e.alias.as_str())
+            .filter(|a| {
+                self.alias_show_all || !typed.is_empty() && a.to_lowercase().starts_with(&typed)
+            })
+            .collect();
+        let suggesting = focused && self.alias_suggest && !matches.is_empty();
+        let mut picked = None;
+        let mut moved = false;
+        if suggesting {
+            let (down, up, enter) = ui.input_mut(|i| {
+                (
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+                    self.alias_highlight.is_some()
+                        && i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
+                )
+            });
+            let last = matches.len() - 1;
+            moved = down || up;
+            if down {
+                self.alias_highlight = Some(self.alias_highlight.map_or(0, |h| (h + 1).min(last)));
+            }
+            if up {
+                self.alias_highlight = self.alias_highlight.and_then(|h| h.checked_sub(1));
+            }
+            if enter {
+                picked = self.alias_highlight.map(|h| matches[h.min(last)]);
+            }
+        }
+        let mut output = egui::TextEdit::singleline(&mut self.alias)
+            .id(id)
+            .desired_width(if entries.is_empty() { 250.0 } else { 220.0 })
+            .show(ui);
+        let response = output.response.response.clone().labelled_by(label);
+        if response.changed() {
+            self.alias_suggest = true;
+            self.alias_show_all = false;
+            self.alias_highlight = None;
+        }
+        let mut anchor = response.rect;
+        if !entries.is_empty() {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let size = vec2(24.0, response.rect.height());
+            let toggle = ui.add(egui::Button::new("").min_size(size));
+            let color = ui.style().interact(&toggle).fg_stroke.color;
+            let c = toggle.rect.center();
+            ui.painter().add(egui::Shape::convex_polygon(
+                vec![c + vec2(-4.0, -2.0), c + vec2(4.0, -2.0), c + vec2(0.0, 3.0)],
+                color,
+                egui::Stroke::NONE,
+            ));
+            anchor = anchor.union(toggle.rect);
+            toggle.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Choose SSH alias")
+            });
+            if toggle.on_hover_text("Choose SSH alias").clicked() {
+                let close = suggesting && self.alias_show_all;
+                self.alias_suggest = !close;
+                self.alias_show_all = !close;
+                self.alias_highlight = None;
+                // The field keeps focus so the arrow keys and Enter work in the full list.
+                ui.memory_mut(|m| m.request_focus(id));
+            }
+        }
+        if suggesting {
+            egui::Popup::from_response(&response)
+                .anchor(anchor)
+                .open(true)
+                .width(anchor.width())
+                .show(|ui| {
+                    // A solid bar stays visible whenever items are hidden, not only on hover.
+                    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+                    egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
+                        for (i, alias) in matches.iter().enumerate() {
+                            let item = ui.add(
+                                egui::Button::selectable(self.alias_highlight == Some(i), *alias)
+                                    .min_size(egui::vec2(ui.available_width(), 0.0)),
+                            );
+                            if moved && self.alias_highlight == Some(i) {
+                                item.scroll_to_me(None);
+                            }
+                            if item.clicked() {
+                                picked = Some(*alias);
+                            }
+                        }
+                    });
+                });
+        }
+        if let Some(alias) = picked {
+            self.alias = alias.to_owned();
+            self.alias_suggest = false;
+            self.alias_show_all = false;
+            self.alias_highlight = None;
+            // Keep typing at the end of the picked alias.
+            let end = egui::text::CCursor::new(self.alias.chars().count());
+            output
+                .state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(end)));
+            output.state.store(ui.ctx(), id);
+            ui.memory_mut(|m| m.request_focus(id));
+        }
     }
 }
 fn editor_field(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {

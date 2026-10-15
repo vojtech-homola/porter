@@ -75,11 +75,12 @@ fn yes() -> bool {
 }
 
 impl RemoteConfig {
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref().filter(|s| !s.trim().is_empty())
+    }
     pub fn display_name(&self) -> String {
-        self.label
-            .as_ref()
-            .filter(|s| !s.trim().is_empty())
-            .cloned()
+        self.label()
+            .map(str::to_owned)
             .unwrap_or_else(|| self.target.display_name())
     }
     pub fn allocate_port(&mut self) -> Result<PortId, String> {
@@ -146,7 +147,18 @@ pub enum SshTarget {
 impl SshTarget {
     pub fn display_name(&self) -> String {
         match self {
-            Self::Custom { host, .. } => host.clone(),
+            Self::Custom {
+                host,
+                username,
+                port,
+            } => format!(
+                "{}{host}{}",
+                username
+                    .as_ref()
+                    .map(|u| format!("{u}@"))
+                    .unwrap_or_default(),
+                port.map(|p| format!(":{p}")).unwrap_or_default()
+            ),
             Self::Config { alias, .. } => alias.clone(),
         }
     }
