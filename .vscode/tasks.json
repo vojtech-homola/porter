@@ -33,6 +33,16 @@
       "problemMatcher": ["$rustc"]
     },
     {
+      "label": "package_win",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/package_windows.ps1"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": ["$rustc"]
+    },
+    {
       "label": "deploy_mac",
       "type": "process",
       "command": "/bin/bash",

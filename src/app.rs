@@ -584,6 +584,9 @@ impl eframe::App for PorterApp {
                                     self.dirty();
                                 }
                             }
+                            ui.separator();
+                            ui.label(egui::RichText::new("About").size(12.0).weak());
+                            ui.label(concat!("Porter v", env!("CARGO_PKG_VERSION")));
                         });
                         let status = if self.persistence.saving.is_some() {
                             Some("Saving…")
