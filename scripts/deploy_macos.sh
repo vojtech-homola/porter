@@ -1,4 +1,5 @@
 #!/bin/bash
+# Installs Porter.app to ~/Applications and registers it with Launch Services.
 set -euo pipefail
 
 if [ "$(uname -s)" != Darwin ]; then
@@ -7,18 +8,30 @@ if [ "$(uname -s)" != Darwin ]; then
 fi
 
 cd "$(dirname "$0")/.."
-executable=$(cargo build --locked --release --bin porter --message-format=json-render-diagnostics | python3 -c '
-import json, sys
-for line in sys.stdin:
-    message = json.loads(line)
-    if message.get("reason") == "compiler-artifact" and message.get("target", {}).get("name") == "porter" and message.get("executable"):
-        print(message["executable"])
-')
-test -n "$executable"
+destination="$HOME/Applications/Porter.app"
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
-destination="${1:-$HOME/.local/bin}"
-mkdir -p "$destination"
-staged=$(mktemp "$destination/.porter.XXXXXXXX")
-trap 'rm -f "$staged"' EXIT
-install -m 0755 "$executable" "$staged"
-mv -f "$staged" "$destination/porter"
+mkdir -p "$HOME/Applications"
+staging=$(mktemp -d "$HOME/Applications/.porter-deploy.XXXXXXXX")
+trap 'rm -rf "$staging"' EXIT
+# Keep the staging bundle outside target/ so Spotlight finds only the installed copy.
+bash scripts/bundle_macos.sh "$staging/Porter.app"
+
+status=0
+pgrep -f "^$destination/Contents/MacOS/porter([[:space:]]|$)" >/dev/null || status=$?
+case "$status" in
+  0)
+    echo "Porter is running from $destination. Quit it through the tray menu and deploy again." >&2
+    exit 1
+    ;;
+  1) ;;
+  *)
+    echo "Cannot check whether the installed Porter is running." >&2
+    exit "$status"
+    ;;
+esac
+
+rm -rf "$destination"
+mv "$staging/Porter.app" "$destination"
+"$lsregister" -f "$destination"
+printf 'Installed %s\n' "$destination"

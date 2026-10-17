@@ -272,6 +272,10 @@ func png(_ image: CGImage) -> Data {
 func windowsIcon(_ size: Int) -> CGImage {
     render(size) { drawIcon($0, size: $1, inset: ($1 * 0.03).rounded(), shadow: false) }
 }
+/// macOS icons sit on Apple's grid: an 824-point tile centered in 1024 points.
+func macosIcon(_ size: Int) -> CGImage {
+    render(size) { drawIcon($0, size: $1, inset: $1 * 100 / 1024, shadow: true) }
+}
 /// An ICO file holding PNG-compressed images.
 func ico(_ sizes: [Int]) -> Data {
     let images = sizes.map { png(windowsIcon($0)) }
@@ -304,9 +308,25 @@ write("porter-icon.png", png(windowsIcon(1024)))
 write("porter-32.png", png(windowsIcon(32)))
 write("porter-64.png", png(windowsIcon(64)))
 write("porter.ico", ico([16, 32, 48, 64, 128, 256]))
-// macOS icons sit on Apple's grid: an 824-point tile centered in 1024 points.
-write("porter-macos.png", png(render(512) {
-    drawIcon($0, size: $1, inset: $1 * 100 / 1024, shadow: true)
-}))
+write("porter-macos.png", png(macosIcon(512)))
+// Finder and Launch Services use a multi-resolution ICNS from the app bundle.
+let iconset = FileManager.default.temporaryDirectory
+    .appendingPathComponent("porter-\(UUID().uuidString).iconset")
+try! FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: false)
+defer { try? FileManager.default.removeItem(at: iconset) }
+for size in [16, 32, 128, 256, 512] {
+    for scale in [1, 2] {
+        let suffix = scale == 2 ? "@2x" : ""
+        let file = iconset.appendingPathComponent("icon_\(size)x\(size)\(suffix).png")
+        try! png(macosIcon(size * scale)).write(to: file)
+    }
+}
+let iconutil = Process()
+iconutil.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
+iconutil.arguments = ["-c", "icns", iconset.path, "-o", assets.appendingPathComponent("porter.icns").path]
+try! iconutil.run()
+iconutil.waitUntilExit()
+precondition(iconutil.terminationStatus == 0, "iconutil failed")
+print("wrote assets/porter.icns")
 // 18 points at 2x, the height tray-icon gives menu bar images.
 write("porter-menubar.png", png(render(36) { drawMenuBarGlyph($0, size: $1) }))
