@@ -236,6 +236,16 @@ impl PorterApp {
                     self.dirty();
                 }
             }
+            Action::MovePort { key, preset, index } => {
+                if let Some(r) = self
+                    .config
+                    .as_mut()
+                    .and_then(|c| c.remotes.iter_mut().find(|r| r.id == key.remote_id))
+                    && r.move_port(key.port_id, preset, index)
+                {
+                    self.dirty();
+                }
+            }
             Action::NewPreset(id) => {
                 self.preset_editor = self.remote(id).map(PresetEditor::new);
             }
@@ -524,8 +534,8 @@ impl eframe::App for PorterApp {
         let snapshots = self.supervisor.snapshots();
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin {
-                left: 20,
-                right: 20,
+                left: 8,
+                right: 8,
                 top: 14,
                 bottom: 12,
             }))

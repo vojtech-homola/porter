@@ -123,6 +123,35 @@ impl RemoteConfig {
             .ok_or("Port ID space exhausted")?;
         Ok(id)
     }
+    /// The remote's own ports, or those of the preset at the given index.
+    fn group_mut(&mut self, preset: Option<usize>) -> &mut Vec<PortConfig> {
+        match preset {
+            None => &mut self.ports,
+            Some(i) => &mut self.presets[i].ports,
+        }
+    }
+    /// Moves a port into the remote's own ports or a preset, before the port that was at
+    /// `index` there; an index past the end appends. The port keeps its ID, so a running
+    /// tunnel is unaffected. Returns whether anything moved.
+    pub fn move_port(&mut self, id: PortId, preset: Option<usize>, mut index: usize) -> bool {
+        if preset.is_some_and(|i| i >= self.presets.len()) {
+            return false;
+        }
+        let Some((from, position)) = std::iter::once(None)
+            .chain((0..self.presets.len()).map(Some))
+            .find_map(|g| Some((g, self.group_mut(g).iter().position(|p| p.id == id)?)))
+        else {
+            return false;
+        };
+        let port = self.group_mut(from).remove(position);
+        if from == preset && position < index {
+            index -= 1;
+        }
+        let target = self.group_mut(preset);
+        let index = index.min(target.len());
+        target.insert(index, port);
+        (from, position) != (preset, index)
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PortConfig {
@@ -445,6 +474,39 @@ mod tests {
         assert!(c.validate().is_err(), "counter must be above preset ports");
         c.remotes[0].next_port_id = 11;
         assert!(c.validate().is_ok());
+    }
+    #[test]
+    fn ports_move_within_and_between_groups() {
+        let id = |n| PortId::new(n).unwrap();
+        let (mut c, _) = decode(LEGACY.as_bytes()).unwrap();
+        let r = &mut c.remotes[0];
+        r.ports = (1..=3).map(|n| PortConfig::new(id(n))).collect();
+        r.presets.push(PresetConfig {
+            name: "Dev".into(),
+            file: None,
+            expanded: true,
+            ports: vec![PortConfig::new(id(4))],
+        });
+        let order = |r: &RemoteConfig, g: Option<usize>| -> Vec<u64> {
+            let ports = g.map_or(&r.ports, |i| &r.presets[i].ports);
+            ports.iter().map(|p| p.id.get()).collect()
+        };
+        // Dropping a port just before or after itself changes nothing.
+        assert!(!r.move_port(id(1), None, 0));
+        assert!(!r.move_port(id(1), None, 1));
+        assert!(r.move_port(id(1), None, 3));
+        assert_eq!(order(r, None), [2, 3, 1]);
+        assert!(r.move_port(id(3), Some(0), 0));
+        assert_eq!(
+            (order(r, None), order(r, Some(0))),
+            (vec![2, 1], vec![3, 4])
+        );
+        assert!(r.move_port(id(4), None, usize::MAX));
+        assert_eq!(
+            (order(r, None), order(r, Some(0))),
+            (vec![2, 1, 4], vec![3])
+        );
+        assert!(!r.move_port(id(2), Some(1), 0));
     }
     #[test]
     fn future_schema_is_rejected() {

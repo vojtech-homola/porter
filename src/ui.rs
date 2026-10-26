@@ -179,6 +179,13 @@ pub enum Action {
     Edit(RemoteId),
     RemoveRemote(RemoteId),
     RemovePort(TunnelKey),
+    /// Moves a port into the remote's own ports or a preset, before the port at `index`
+    /// there; an index past the end appends.
+    MovePort {
+        key: TunnelKey,
+        preset: Option<usize>,
+        index: usize,
+    },
     Start(TunnelKey),
     Stop(TunnelKey),
     Forget(RemoteId),
@@ -199,8 +206,26 @@ struct Rows<'a> {
     snapshots: &'a HashMap<TunnelKey, TunnelSnapshot>,
     blocks: &'a Blocks,
 }
+/// The port list being drawn: the remote's own ports or one of its presets.
+#[derive(Clone, Copy)]
+struct Group<'a> {
+    remote_id: RemoteId,
+    preset: Option<usize>,
+    /// Names the rows in accessible labels.
+    context: &'a str,
+    /// The remote's preset names, for moving a port between groups.
+    presets: &'a [String],
+}
+/// The drag-and-drop payload of a port's drag handle.
+struct DraggedPort(TunnelKey);
+fn dragged_port(ctx: &egui::Context, remote_id: RemoteId) -> Option<TunnelKey> {
+    egui::DragAndDrop::payload::<DraggedPort>(ctx)
+        .map(|d| d.0)
+        .filter(|key| key.remote_id == remote_id)
+}
 const ROW_HEIGHT: f32 = 30.0;
 const GAP: f32 = 8.0;
+const HANDLE: f32 = 14.0;
 // Fixed cells keep the headings and all remote groups aligned.
 fn cell<R>(ui: &mut egui::Ui, width: f32, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.allocate_ui_with_layout(
@@ -239,14 +264,14 @@ pub fn remote_rows(
     let frame = card(ui);
     let inset = frame.total_margin().left;
     let width = ui.available_width() - 2.0 * inset;
-    // Remote port, arrow, local port, service, status, start/stop, remove, options.
-    let fixed = 76.0 + 26.0 + 76.0 + 150.0 + 68.0 + 26.0 + 26.0 + GAP * 7.0;
+    // Drag handle, remote port, arrow, local port, service, status, start/stop, remove, options.
+    let fixed = HANDLE + 76.0 + 26.0 + 76.0 + 150.0 + 68.0 + 26.0 + 26.0 + GAP * 8.0;
     let service_width = (width - fixed).max(90.0);
     let widths = [76.0, 26.0, 76.0, service_width, 150.0, 68.0, 26.0, 26.0];
     let headers = ui
         .horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
-            ui.add_space(inset);
+            ui.add_space(inset + HANDLE + GAP);
             let heading = |ui: &mut egui::Ui, width: f32, text: &str| {
                 ui.allocate_ui_with_layout(
                     vec2(width, 18.0),
@@ -290,86 +315,91 @@ pub fn remote_rows(
         ui.push_id(remote.id, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(width);
-                ui.horizontal(|ui| {
-                    ui.set_min_height(ROW_HEIGHT);
-                    let expanded = if remote.expanded {
-                        "Collapse"
-                    } else {
-                        "Expand"
-                    };
-                    let response = chevron(ui, remote.expanded);
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::WidgetType::Button,
-                            true,
-                            format!("{expanded}: {name}"),
-                        )
-                    });
-                    if response.on_hover_text(expanded).clicked() {
-                        remote.expanded = !remote.expanded;
-                        actions.push(Action::Dirty);
-                    }
-                    let title_width = (ui.available_width() - 210.0).max(40.0);
-                    // The target line only adds information when a label replaces it as the title.
-                    let hint = remote.label().map(|_| remote.target.hint());
-                    cell(ui, title_width, |ui| {
-                        let title = ui.add(
-                            egui::Label::new(RichText::new(&name).strong().size(14.5)).truncate(),
-                        );
-                        if let Some(hint) = &hint {
-                            ui.add(
-                                egui::Label::new(RichText::new(hint).size(12.0).weak()).truncate(),
-                            );
+                let header = ui
+                    .horizontal(|ui| {
+                        ui.set_min_height(ROW_HEIGHT);
+                        let expanded = if remote.expanded {
+                            "Collapse"
+                        } else {
+                            "Expand"
+                        };
+                        let response = chevron(ui, remote.expanded);
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::WidgetType::Button,
+                                true,
+                                format!("{expanded}: {name}"),
+                            )
+                        });
+                        if response.on_hover_text(expanded).clicked() {
+                            remote.expanded = !remote.expanded;
+                            actions.push(Action::Dirty);
                         }
-                        title
+                        let title_width = (ui.available_width() - 210.0).max(40.0);
+                        // The target line only adds information when a label replaces it as the title.
+                        let hint = remote.label().map(|_| remote.target.hint());
+                        cell(ui, title_width, |ui| {
+                            let title = ui.add(
+                                egui::Label::new(RichText::new(&name).strong().size(14.5))
+                                    .truncate(),
+                            );
+                            if let Some(hint) = &hint {
+                                ui.add(
+                                    egui::Label::new(RichText::new(hint).size(12.0).weak())
+                                        .truncate(),
+                                );
+                            }
+                            title
+                        })
+                        .on_hover_text(
+                            hint.map_or_else(|| name.clone(), |hint| format!("{name}\n{hint}")),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            options_menu(
+                                ui,
+                                format!("Remote options: {name}"),
+                                "Remote options",
+                                |ui| {
+                                    if button(ui, "Edit remote", &name, active == 0).clicked() {
+                                        actions.push(Action::Edit(remote.id));
+                                        ui.close();
+                                    }
+                                    if button(ui, "Forget password", &name, true).clicked() {
+                                        actions.push(Action::Forget(remote.id));
+                                        ui.close();
+                                    }
+                                    ui.separator();
+                                    if button(ui, "New preset…", &name, true).clicked() {
+                                        actions.push(Action::NewPreset(remote.id));
+                                        ui.close();
+                                    }
+                                    if button(ui, "Load preset…", &name, true).clicked() {
+                                        actions.push(Action::LoadPreset(remote.id));
+                                        ui.close();
+                                    }
+                                    ui.separator();
+                                    if button(ui, "Remove remote", &name, true).clicked() {
+                                        actions.push(Action::RemoveRemote(remote.id));
+                                        ui.close();
+                                    }
+                                },
+                            );
+                            let add = egui::Button::new("+ Add port").frame_when_inactive(false);
+                            if labeled(ui, add, "Add port", &name, true).clicked() {
+                                actions.push(Action::AddPort(remote.id, None));
+                            }
+                            if active > 0 {
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(format!("{active} active"))
+                                        .size(12.0)
+                                        .color(theme::palette(ui).success),
+                                );
+                            }
+                        });
                     })
-                    .on_hover_text(
-                        hint.map_or_else(|| name.clone(), |hint| format!("{name}\n{hint}")),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        options_menu(
-                            ui,
-                            format!("Remote options: {name}"),
-                            "Remote options",
-                            |ui| {
-                                if button(ui, "Edit remote", &name, active == 0).clicked() {
-                                    actions.push(Action::Edit(remote.id));
-                                    ui.close();
-                                }
-                                if button(ui, "Forget password", &name, true).clicked() {
-                                    actions.push(Action::Forget(remote.id));
-                                    ui.close();
-                                }
-                                ui.separator();
-                                if button(ui, "New preset…", &name, true).clicked() {
-                                    actions.push(Action::NewPreset(remote.id));
-                                    ui.close();
-                                }
-                                if button(ui, "Load preset…", &name, true).clicked() {
-                                    actions.push(Action::LoadPreset(remote.id));
-                                    ui.close();
-                                }
-                                ui.separator();
-                                if button(ui, "Remove remote", &name, true).clicked() {
-                                    actions.push(Action::RemoveRemote(remote.id));
-                                    ui.close();
-                                }
-                            },
-                        );
-                        let add = egui::Button::new("+ Add port").frame_when_inactive(false);
-                        if labeled(ui, add, "Add port", &name, true).clicked() {
-                            actions.push(Action::AddPort(remote.id, None));
-                        }
-                        if active > 0 {
-                            ui.add_space(4.0);
-                            ui.label(
-                                RichText::new(format!("{active} active"))
-                                    .size(12.0)
-                                    .color(theme::palette(ui).success),
-                            );
-                        }
-                    });
-                });
+                    .response
+                    .rect;
                 if remote.expanded {
                     if remote.ports.is_empty() && remote.presets.is_empty() {
                         ui.add_space(2.0);
@@ -379,10 +409,26 @@ pub fn remote_rows(
                         });
                         ui.add_space(4.0);
                     }
-                    port_grid(ui, &rows, &name, remote.id, &mut remote.ports, &mut actions);
+                    let presets: Vec<_> = remote.presets.iter().map(|p| p.name.clone()).collect();
+                    let group = Group {
+                        remote_id: remote.id,
+                        preset: None,
+                        context: &name,
+                        presets: &presets,
+                    };
+                    // The header takes drops too, so a port can leave its preset even when the
+                    // remote has no ports of its own.
+                    let (zone, ranges) = if remote.ports.is_empty() {
+                        (header, vec![])
+                    } else {
+                        let (rect, ranges) =
+                            port_grid(ui, &rows, &group, &mut remote.ports, &mut actions);
+                        (header.union(rect).expand2(vec2(0.0, 3.0)), ranges)
+                    };
+                    drop_target(ui, zone, &ranges, &group, &mut actions);
                     for (index, preset) in remote.presets.iter_mut().enumerate() {
                         ui.push_id(("preset", index), |ui| {
-                            preset_section(ui, &rows, &name, remote.id, index, preset, &mut actions)
+                            preset_section(ui, &rows, &group, index, preset, &mut actions)
                         });
                     }
                 }
@@ -396,12 +442,12 @@ pub fn remote_rows(
 fn preset_section(
     ui: &mut egui::Ui,
     rows: &Rows,
-    remote_name: &str,
-    remote_id: RemoteId,
+    remote: &Group,
     index: usize,
     preset: &mut PresetConfig,
     actions: &mut Vec<Action>,
 ) {
+    let remote_id = remote.remote_id;
     let running = preset.ports.iter().any(|p| {
         rows.snapshots
             .get(&TunnelKey {
@@ -410,12 +456,17 @@ fn preset_section(
             })
             .is_some_and(|s| s.active)
     });
-    let context = format!("{}, {remote_name}", preset.name);
+    let context = format!("{}, {}", preset.name, remote.context);
+    let group = Group {
+        preset: Some(index),
+        context: &context,
+        ..*remote
+    };
     let accent = theme::palette(ui).accent;
     ui.add_space(6.0);
     // The box reaches into the card's padding (inner margin + stroke), so the rows stay
     // aligned with the remote's own ports.
-    egui::Frame::new()
+    let section = egui::Frame::new()
         .fill(accent.gamma_multiply(0.07))
         .stroke(egui::Stroke::new(1.0, accent.gamma_multiply(0.35)))
         .corner_radius(8)
@@ -540,7 +591,7 @@ fn preset_section(
                 });
             });
             if !preset.expanded {
-                return;
+                return vec![];
             }
             if preset.ports.is_empty() {
                 ui.horizontal(|ui| {
@@ -548,44 +599,159 @@ fn preset_section(
                     ui.weak("No ports in this preset.");
                 });
                 ui.add_space(4.0);
+                return vec![];
             }
-            port_grid(ui, rows, &context, remote_id, &mut preset.ports, actions);
+            port_grid(ui, rows, &group, &mut preset.ports, actions).1
         });
+    drop_target(ui, section.response.rect, &section.inner, &group, actions);
 }
+/// Draws the ports and returns the grid's rect with each row's vertical extent.
 fn port_grid(
     ui: &mut egui::Ui,
     rows: &Rows,
-    name: &str,
-    remote_id: RemoteId,
+    group: &Group,
     ports: &mut [PortConfig],
     actions: &mut Vec<Action>,
-) {
-    egui::Grid::new("ports")
-        .num_columns(8)
+) -> (egui::Rect, Vec<egui::Rangef>) {
+    let grid = egui::Grid::new("ports")
+        .num_columns(9)
         .min_col_width(0.0)
         .spacing([GAP, 0.0])
         .striped(true)
         .show(ui, |ui| {
-            for port in ports {
-                port_row(ui, rows, name, remote_id, port, actions);
-            }
+            ports
+                .iter_mut()
+                .map(|port| port_row(ui, rows, group, port, actions))
+                .collect::<Vec<_>>()
         });
+    let rect = grid.response.rect;
+    if let Some(dragged) = dragged_port(ui.ctx(), group.remote_id)
+        && let Some(position) = ports.iter().position(|p| p.id == dragged.port_id)
+    {
+        let row = egui::Rect::from_x_y_ranges(rect.x_range(), grid.inner[position]);
+        let accent = theme::palette(ui).accent;
+        ui.painter()
+            .rect_filled(row, 4, accent.gamma_multiply(0.12));
+    }
+    (rect, grid.inner)
 }
+/// While a port of the group's remote is dragged over `zone`, marks where it would land
+/// among the `rows` and moves it there on release.
+fn drop_target(
+    ui: &egui::Ui,
+    zone: egui::Rect,
+    rows: &[egui::Rangef],
+    group: &Group,
+    actions: &mut Vec<Action>,
+) {
+    let Some(key) = dragged_port(ui.ctx(), group.remote_id) else {
+        return;
+    };
+    let Some(pointer) = ui.ctx().pointer_latest_pos() else {
+        return;
+    };
+    if !ui.rect_contains_pointer(zone) {
+        return;
+    }
+    // Without visible rows, as in a collapsed preset, the port goes at the end.
+    let index = rows
+        .iter()
+        .position(|r| pointer.y < r.center())
+        .unwrap_or(if rows.is_empty() {
+            usize::MAX
+        } else {
+            rows.len()
+        });
+    let stroke = egui::Stroke::new(2.0, theme::palette(ui).accent);
+    match rows
+        .get(index)
+        .map(|r| r.min)
+        .or(rows.last().map(|r| r.max))
+    {
+        Some(y) => {
+            ui.painter().hline(zone.x_range().shrink(4.0), y, stroke);
+        }
+        None => {
+            ui.painter()
+                .rect_stroke(zone, 8, stroke, egui::StrokeKind::Inside);
+        }
+    }
+    if ui.input(|i| i.pointer.any_released()) {
+        egui::DragAndDrop::clear_payload(ui.ctx());
+        actions.push(Action::MovePort {
+            key,
+            preset: group.preset,
+            index,
+        });
+    }
+}
+/// Six dots that drag a port to another position or into a preset.
+fn drag_handle(ui: &mut egui::Ui, key: TunnelKey, context: &str) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(HANDLE, ROW_HEIGHT), egui::Sense::drag());
+    response.dnd_set_drag_payload(DraggedPort(key));
+    let color = if response.hovered() || response.dragged() {
+        ui.visuals().strong_text_color()
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    for dx in [-2.5, 2.5] {
+        for dy in [-5.0, 0.0, 5.0] {
+            ui.painter()
+                .circle_filled(rect.center() + vec2(dx, dy), 1.4, color);
+        }
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Other,
+            ui.is_enabled(),
+            format!("Move port: {context}"),
+        )
+    });
+    response.on_hover_text("Drag to reorder or move into a preset")
+}
+/// One line naming a port, such as "80 → 8080 · web".
+pub fn port_summary(port: &PortConfig) -> String {
+    let arrow = match port.direction {
+        Forward::Local => "→",
+        Forward::Remote => "←",
+    };
+    let label = port
+        .label
+        .as_deref()
+        .map(|l| format!(" · {l}"))
+        .unwrap_or_default();
+    format!("{} {arrow} {}{label}", port.remote_port, port.local_port)
+}
+/// Draws one port row and returns its vertical extent.
 fn port_row(
     ui: &mut egui::Ui,
     rows: &Rows,
-    name: &str,
-    remote_id: RemoteId,
+    group: &Group,
     port: &mut PortConfig,
     actions: &mut Vec<Action>,
-) {
+) -> egui::Rangef {
     let (widths, headers) = (rows.widths, rows.headers);
     let key = TunnelKey {
-        remote_id,
+        remote_id: group.remote_id,
         port_id: port.id,
     };
     let snapshot = rows.snapshots.get(&key).cloned().unwrap_or_default();
-    let context = format!("{name}, local port {}", port.local_port);
+    let context = format!("{}, local port {}", group.context, port.local_port);
+    let handle = ui
+        .push_id((port.id, "handle"), |ui| drag_handle(ui, key, &context))
+        .inner;
+    if handle.dragged()
+        && let Some(pointer) = ui.ctx().pointer_latest_pos()
+    {
+        // Offset from the pointer so the drop targets underneath stay hovered.
+        egui::Area::new(handle.id.with("preview"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(pointer + vec2(14.0, 8.0))
+            .interactable(false)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| ui.label(port_summary(port)));
+            });
+    }
     let (local, remote) = (port.local_port, port.remote_port);
     // The arrow points to the side where clients connect.
     let (label, mut hover) = match port.direction {
@@ -776,11 +942,43 @@ fn port_row(
                     {
                         actions.push(Action::Dirty);
                     }
+                    if group.preset.is_some() || !group.presets.is_empty() {
+                        ui.separator();
+                        ui.menu_button("Move to preset", |ui| {
+                            let mut move_to = |ui: &mut egui::Ui, preset, label: &str| {
+                                if button(ui, label, &context, true).clicked() {
+                                    actions.push(Action::MovePort {
+                                        key,
+                                        preset,
+                                        index: usize::MAX,
+                                    });
+                                    ui.close();
+                                }
+                            };
+                            for (i, name) in group.presets.iter().enumerate() {
+                                if group.preset != Some(i) {
+                                    let name = if name.trim().is_empty() {
+                                        "Unnamed preset"
+                                    } else {
+                                        name
+                                    };
+                                    move_to(ui, Some(i), name);
+                                }
+                            }
+                            if group.preset.is_some() {
+                                if group.presets.len() > 1 {
+                                    ui.separator();
+                                }
+                                move_to(ui, None, "Out of preset");
+                            }
+                        });
+                    }
                 },
             );
         })
     });
     ui.end_row();
+    handle.rect.y_range()
 }
 pub struct RemoteEditor {
     pub remote_id: Option<RemoteId>,
@@ -1101,19 +1299,7 @@ impl PresetEditor {
         let ports = remote
             .ports
             .iter()
-            .map(|p| {
-                let arrow = match p.direction {
-                    Forward::Local => "→",
-                    Forward::Remote => "←",
-                };
-                let label = p
-                    .label
-                    .as_deref()
-                    .map(|l| format!(" · {l}"))
-                    .unwrap_or_default();
-                let text = format!("{} {arrow} {}{label}", p.remote_port, p.local_port);
-                (p.id, text, false)
-            })
+            .map(|p| (p.id, port_summary(p), false))
             .collect();
         Self {
             remote_id: remote.id,
