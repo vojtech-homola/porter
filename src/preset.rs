@@ -116,8 +116,8 @@ struct Slot<'a> {
 }
 
 /// A stopped port cannot start while another port with the same listener is active, or
-/// belongs to a different preset that is running. A preset that isn't running cannot start
-/// while any of its ports is blocked.
+/// belongs to a different preset that is running. A preset cannot start its stopped ports
+/// while any of them is blocked or two of them share a listener.
 pub fn blocks(config: &AppConfig, active: impl Fn(TunnelKey) -> bool) -> Blocks {
     let mut slots = vec![];
     for remote in &config.remotes {
@@ -172,9 +172,7 @@ pub fn blocks(config: &AppConfig, active: impl Fn(TunnelKey) -> bool) -> Blocks 
                 holder.remote.display_name()
             )
         };
-        if let (remote, Some(index)) = slot.group
-            && !running.contains(&slot.group)
-        {
+        if let (remote, Some(index)) = slot.group {
             blocks
                 .presets
                 .entry((remote, index))
@@ -182,15 +180,16 @@ pub fn blocks(config: &AppConfig, active: impl Fn(TunnelKey) -> bool) -> Blocks 
         }
         blocks.ports.insert(slot.key, reason);
     }
-    // Starting the whole preset would start both ports of a duplicate listener; one would fail.
+    // Starting the whole preset would start both stopped ports of a duplicate listener; one
+    // would fail.
     for (i, slot) in slots.iter().enumerate() {
         let (remote, Some(index)) = slot.group else {
             continue;
         };
-        if !running.contains(&slot.group)
-            && slots[i + 1..]
-                .iter()
-                .any(|other| other.group == slot.group && other.listener == slot.listener)
+        if !slot.active
+            && slots[i + 1..].iter().any(|other| {
+                !other.active && other.group == slot.group && other.listener == slot.listener
+            })
         {
             let reason = format!(
                 "{} is used by more than one port in this preset.",
@@ -311,6 +310,33 @@ mod tests {
         assert!(reason.contains("more than one port"), "{reason}");
         // Either port can still be started on its own.
         assert!(blocks.ports.is_empty());
+    }
+    #[test]
+    fn running_preset_checks_its_stopped_ports() {
+        let c = config(vec![
+            remote(
+                1,
+                vec![],
+                vec![preset(vec![
+                    port(1, 90, 9000, Forward::Local),
+                    port(2, 80, 8080, Forward::Local),
+                    port(3, 81, 8080, Forward::Local),
+                ])],
+            ),
+            remote(
+                2,
+                vec![],
+                vec![preset(vec![
+                    port(1, 90, 9001, Forward::Local),
+                    port(2, 91, 9000, Forward::Local),
+                ])],
+            ),
+        ]);
+        let blocks = blocks(&c, |k| k == key(1, 1) || k == key(2, 1));
+        let reason = &blocks.presets[&(key(1, 1).remote_id, 0)];
+        assert!(reason.contains("more than one port"), "{reason}");
+        let reason = &blocks.presets[&(key(2, 1).remote_id, 0)];
+        assert!(reason.contains("Local port 9000"), "{reason}");
     }
     #[test]
     fn remote_forwards_collide_only_on_the_same_remote() {

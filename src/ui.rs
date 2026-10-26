@@ -448,14 +448,19 @@ fn preset_section(
     actions: &mut Vec<Action>,
 ) {
     let remote_id = remote.remote_id;
-    let running = preset.ports.iter().any(|p| {
-        rows.snapshots
-            .get(&TunnelKey {
-                remote_id,
-                port_id: p.id,
-            })
-            .is_some_and(|s| s.active)
-    });
+    let active = preset
+        .ports
+        .iter()
+        .filter(|p| {
+            rows.snapshots
+                .get(&TunnelKey {
+                    remote_id,
+                    port_id: p.id,
+                })
+                .is_some_and(|s| s.active)
+        })
+        .count();
+    let running = active > 0;
     let context = format!("{}, {}", preset.name, remote.context);
     let group = Group {
         preset: Some(index),
@@ -503,7 +508,7 @@ fn preset_section(
                         .size(12.0)
                         .color(theme::palette(ui).accent_text),
                 );
-                let title_width = (ui.available_width() - 250.0).max(60.0);
+                let title_width = (ui.available_width() - 330.0).max(60.0);
                 cell(ui, title_width, |ui| {
                     let field = egui::TextEdit::singleline(&mut preset.name)
                         .desired_width((title_width * 0.5).min(200.0))
@@ -559,34 +564,34 @@ fn preset_section(
                         actions.push(Action::AddPort(remote_id, Some(index)));
                     }
                     let size = vec2(rows.widths[5], 0.0);
-                    if running {
-                        let stop = egui::Button::new("Stop all").min_size(size);
-                        if labeled(ui, stop, "Stop all", &context, true).clicked() {
-                            actions.push(Action::StopPreset(remote_id, index));
-                        }
+                    let stop = egui::Button::new("Stop all").min_size(size);
+                    if labeled(ui, stop, "Stop all", &context, running)
+                        .on_disabled_hover_text("No port in this preset is running.")
+                        .clicked()
+                    {
+                        actions.push(Action::StopPreset(remote_id, index));
+                    }
+                    let blocked = if preset.ports.is_empty() {
+                        Some("This preset has no ports.")
+                    } else if active == preset.ports.len() {
+                        Some("All ports in this preset are running.")
                     } else {
-                        let blocked = if preset.ports.is_empty() {
-                            Some("This preset has no ports.")
-                        } else {
-                            rows.blocks
-                                .presets
-                                .get(&(remote_id, index))
-                                .map(String::as_str)
-                        };
-                        let palette = theme::palette(ui);
-                        let start = egui::Button::new(
-                            RichText::new("Start all").color(palette.accent_text),
-                        )
-                        .fill(palette.accent.gamma_multiply(0.18))
-                        .min_size(size);
-                        let mut response =
-                            labeled(ui, start, "Start all", &context, blocked.is_none());
-                        if let Some(reason) = blocked {
-                            response = response.on_disabled_hover_text(reason);
-                        }
-                        if response.clicked() {
-                            actions.push(Action::StartPreset(remote_id, index));
-                        }
+                        rows.blocks
+                            .presets
+                            .get(&(remote_id, index))
+                            .map(String::as_str)
+                    };
+                    let palette = theme::palette(ui);
+                    let start =
+                        egui::Button::new(RichText::new("Start all").color(palette.accent_text))
+                            .fill(palette.accent.gamma_multiply(0.18))
+                            .min_size(size);
+                    let mut response = labeled(ui, start, "Start all", &context, blocked.is_none());
+                    if let Some(reason) = blocked {
+                        response = response.on_disabled_hover_text(reason);
+                    }
+                    if response.clicked() {
+                        actions.push(Action::StartPreset(remote_id, index));
                     }
                 });
             });
