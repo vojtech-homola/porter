@@ -1,7 +1,13 @@
 //! Persisted data and validation. Passwords enter the state as ciphertext or keyring references.
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, fmt, net::IpAddr, num::NonZeroU64, path::PathBuf};
+use std::{
+    collections::HashSet,
+    fmt,
+    net::{IpAddr, Ipv6Addr},
+    num::NonZeroU64,
+    path::PathBuf,
+};
 
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -199,6 +205,9 @@ pub enum SshTarget {
         host: String,
         username: Option<String>,
         port: Option<u16>,
+        /// ProxyJump hops in connection order, each `[user@]host[:port]`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        jump: Vec<String>,
     },
     Config {
         alias: String,
@@ -212,6 +221,7 @@ impl SshTarget {
                 host,
                 username,
                 port,
+                ..
             } => format!(
                 "{}{host}{}",
                 username
@@ -229,14 +239,20 @@ impl SshTarget {
                 host,
                 username,
                 port,
+                jump,
             } => format!(
-                "{}{}:{}",
+                "{}{}:{}{}",
                 username
                     .as_ref()
                     .map(|u| format!("{u}@"))
                     .unwrap_or_default(),
                 host,
-                port.unwrap_or(22)
+                port.unwrap_or(22),
+                if jump.is_empty() {
+                    String::new()
+                } else {
+                    format!(" via {}", jump.join(", "))
+                }
             ),
             Self::Config { alias, .. } => format!("SSH alias: {alias}"),
         }
@@ -249,12 +265,21 @@ impl SshTarget {
     }
     pub fn validate(&self) -> Result<(), String> {
         validate_destination(self.destination())?;
-        if let Self::Custom { username, port, .. } = self {
+        if let Self::Custom {
+            username,
+            port,
+            jump,
+            ..
+        } = self
+        {
             if *port == Some(0) {
                 return Err("SSH port must be between 1 and 65535".into());
             }
             if let Some(user) = username {
                 validate_username(user)?;
+            }
+            for hop in jump {
+                validate_jump_host(hop)?;
             }
         }
         Ok(())
@@ -281,6 +306,48 @@ pub fn validate_destination(value: &str) -> Result<(), String> {
         .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
     {
         return Err("Invalid hostname or SSH alias".into());
+    }
+    Ok(())
+}
+/// One `-J` hop: `[user@]host[:port]`, with IPv6 addresses in brackets when a port follows.
+pub fn validate_jump_host(value: &str) -> Result<(), String> {
+    let err = || {
+        format!(
+            "Invalid jump host \"{value}\"; use [user@]host[:port], separating hops with commas"
+        )
+    };
+    if value.contains([',', ';']) {
+        return Err(err());
+    }
+    let (user, rest) = match value.split_once('@') {
+        Some((user, rest)) => (Some(user), rest),
+        None => (None, value),
+    };
+    if let Some(user) = user {
+        validate_username(user).map_err(|_| err())?;
+    }
+    let (host, port) = match rest.strip_prefix('[') {
+        Some(inner) => {
+            let (ip, tail) = inner.split_once(']').ok_or_else(err)?;
+            ip.parse::<Ipv6Addr>().map_err(|_| err())?;
+            let port = if tail.is_empty() {
+                None
+            } else {
+                Some(tail.strip_prefix(':').ok_or_else(err)?)
+            };
+            (ip, port)
+        }
+        None => match rest.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (rest, None),
+        },
+    };
+    validate_destination(host).map_err(|_| err())?;
+    if let Some(port) = port {
+        port.parse::<u16>()
+            .ok()
+            .filter(|p| *p > 0)
+            .ok_or_else(err)?;
     }
     Ok(())
 }
@@ -446,6 +513,30 @@ mod tests {
             LEGACY.replace("\"id\":7", "\"id\":18446744073709551615"),
         ] {
             assert!(decode(input.as_bytes()).is_err(), "{input}");
+        }
+    }
+    #[test]
+    fn jump_hosts_are_single_safe_hops() {
+        for ok in [
+            "bastion",
+            "u@bastion:2222",
+            "10.0.0.1",
+            "[::1]",
+            "u@[::1]:22",
+        ] {
+            assert!(validate_jump_host(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "",
+            "-oProxyCommand=x",
+            "a,b",
+            "a b",
+            "a:0",
+            "[::1]x",
+            "u@",
+            "ssh://a",
+        ] {
+            assert!(validate_jump_host(bad).is_err(), "{bad}");
         }
     }
     #[test]

@@ -998,6 +998,8 @@ pub struct RemoteEditor {
     pub host: String,
     pub username: String,
     pub ssh_port: String,
+    /// Comma-separated ProxyJump hops.
+    pub jump: String,
     pub error: Option<String>,
 }
 impl Default for RemoteEditor {
@@ -1013,6 +1015,7 @@ impl Default for RemoteEditor {
             host: String::new(),
             username: String::new(),
             ssh_port: String::new(),
+            jump: String::new(),
             error: None,
         }
     }
@@ -1033,11 +1036,13 @@ impl RemoteEditor {
                 host,
                 username,
                 port,
+                jump,
             } => {
                 editor.alias_mode = false;
                 editor.host = host.clone();
                 editor.username = username.clone().unwrap_or_default();
                 editor.ssh_port = port.map(|p| p.to_string()).unwrap_or_default();
+                editor.jump = jump.join(", ");
             }
         }
         editor
@@ -1062,6 +1067,13 @@ impl RemoteEditor {
                             .map_err(|_| "SSH port must be between 1 and 65535")?,
                     )
                 },
+                jump: self
+                    .jump
+                    .split([',', ';'])
+                    .map(str::trim)
+                    .filter(|hop| !hop.is_empty())
+                    .map(Into::into)
+                    .collect(),
             }
         };
         target.validate()?;
@@ -1135,6 +1147,12 @@ impl RemoteEditor {
                             editor_field(ui, "Host", &mut self.host, "");
                             editor_field(ui, "Username", &mut self.username, "Optional");
                             editor_field(ui, "SSH port", &mut self.ssh_port, "Default");
+                            editor_field(
+                                ui,
+                                "Jump hosts",
+                                &mut self.jump,
+                                "Optional: user@bastion:22, host2",
+                            );
                         }
                         editor_field(ui, "Label", &mut self.label, "Optional");
                     });
@@ -1472,6 +1490,7 @@ mod tests {
         assert!(editor.target().is_err());
         editor.host = "::1".into();
         editor.username = "u".into();
+        editor.jump = " a@b:2200 , c; d ".into();
         assert!(editor.target().is_ok());
         let remote = RemoteConfig {
             id: RemoteId::new(1).unwrap(),

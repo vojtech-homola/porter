@@ -47,12 +47,21 @@ fn executable(path: &std::path::Path) -> bool {
     path.is_file()
 }
 fn target_args(target: &SshTarget, args: &mut Vec<String>) {
-    if let SshTarget::Custom { username, port, .. } = target {
+    if let SshTarget::Custom {
+        username,
+        port,
+        jump,
+        ..
+    } = target
+    {
         if let Some(user) = username {
             args.extend(["-l".into(), user.clone()]);
         }
         if let Some(port) = port {
             args.extend(["-p".into(), port.to_string()]);
+        }
+        if !jump.is_empty() {
+            args.extend(["-J".into(), jump.join(",")]);
         }
     }
     args.extend(["--".into(), target.destination().into()]);
@@ -209,10 +218,14 @@ mod tests {
                 host: "::1".into(),
                 username: Some("u".into()),
                 port: Some(2222),
+                jump: vec!["a@bastion1:2200".into(), "[::2]:22".into()],
             },
             Some(&port(Forward::Local)),
         );
-        assert_eq!(&a[a.len() - 2..], ["--", "::1"]);
+        assert_eq!(
+            &a[a.len() - 4..],
+            ["-J", "a@bastion1:2200,[::2]:22", "--", "::1"]
+        );
         assert!(a.contains(&"-l".into()));
         assert!(a.contains(&"StrictHostKeyChecking=ask".into()));
     }

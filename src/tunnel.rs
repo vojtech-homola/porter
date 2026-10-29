@@ -986,6 +986,7 @@ mod tests {
                 host: "example.com".into(),
                 username: None,
                 port: None,
+                jump: vec![],
             },
             port: PortConfig::new(PortId::new(1).unwrap()),
         }
