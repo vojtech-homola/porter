@@ -97,14 +97,40 @@ pub fn args(target: &SshTarget, forward: Option<&PortConfig>) -> Vec<String> {
         args.extend(["-o".into(), option.into()]);
     }
     if let Some(port) = forward {
-        let (local, remote) = (port.local_port, port.remote_port);
-        args.extend(match port.direction {
-            Forward::Local => ["-L".into(), format!("127.0.0.1:{local}:127.0.0.1:{remote}")],
-            Forward::Remote => ["-R".into(), format!("127.0.0.1:{remote}:127.0.0.1:{local}")],
-        });
+        args.extend(forward_args(port));
     }
     target_args(target, &mut args);
     args
+}
+fn forward_args(port: &PortConfig) -> [String; 2] {
+    let (local, remote) = (port.local_port, port.remote_port);
+    match port.direction {
+        Forward::Local => ["-L".into(), format!("127.0.0.1:{local}:127.0.0.1:{remote}")],
+        Forward::Remote => ["-R".into(), format!("127.0.0.1:{remote}:127.0.0.1:{local}")],
+    }
+}
+/// A command to paste into a terminal that holds all `ports` open in one blocking session.
+pub fn shell_command(target: &SshTarget, ports: &[PortConfig]) -> String {
+    let mut args: Vec<String> = ["ssh", "-N", "-o", "ExitOnForwardFailure=yes"]
+        .map(Into::into)
+        .into();
+    args.extend(ports.iter().flat_map(forward_args));
+    target_args(target, &mut args);
+    // Validated hosts and users never contain quotes, so single quotes work in sh, zsh,
+    // and PowerShell alike.
+    args.iter()
+        .filter(|a| *a != "--")
+        .map(|a| {
+            if a.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "@%+=:,./_-".contains(c))
+            {
+                a.clone()
+            } else {
+                format!("'{a}'")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 pub fn command(
     executable: &std::path::Path,
@@ -228,6 +254,20 @@ mod tests {
         );
         assert!(a.contains(&"-l".into()));
         assert!(a.contains(&"StrictHostKeyChecking=ask".into()));
+    }
+    #[test]
+    fn shell_command_combines_forwards() {
+        let target = SshTarget::Custom {
+            host: "example.com".into(),
+            username: Some("u".into()),
+            port: Some(2222),
+            jump: vec!["[::2]:22".into()],
+        };
+        assert_eq!(
+            shell_command(&target, &[port(Forward::Local), port(Forward::Remote)]),
+            "ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8080:127.0.0.1:80 \
+             -R 127.0.0.1:80:127.0.0.1:8080 -l u -p 2222 -J '[::2]:22' example.com"
+        );
     }
     #[test]
     fn forward_direction_selects_listener_side() {

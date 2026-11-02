@@ -176,6 +176,41 @@ impl PorterApp {
                 self.details = None;
             }
         }
+        if let Some((name, command)) = &self.preset_command {
+            let mut open = true;
+            let mut close = false;
+            dialog("SSH command")
+                .open(&mut open)
+                .default_width(460.0)
+                .show(ctx, |ui| {
+                    ui.label(format!(
+                        "Runs the forwards of preset \"{name}\" in a terminal until you press Ctrl+C."
+                    ));
+                    ui.add_space(6.0);
+                    egui::Frame::new()
+                        .fill(ui.visuals().code_bg_color)
+                        .corner_radius(8)
+                        .inner_margin(10)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(command).monospace())
+                                    .selectable(true),
+                            );
+                        });
+                    buttons(ui, |ui| {
+                        if ui.add(theme::primary(ui, "Copy command")).clicked() {
+                            ui.ctx().copy_text(command.clone());
+                        }
+                        if ui.button("Close").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            if !open || close {
+                self.preset_command = None;
+            }
+        }
         if let Some(id) = self.confirm_remove {
             dialog("Remove active remote?").show(ctx, |ui| {
                 ui.label("This stops all tunnels for the remote before deleting its saved configuration.");
@@ -310,5 +345,8 @@ fn dialog(title: &str) -> egui::Window<'_> {
 /// A right-aligned row of dialog buttons, primary action first.
 fn buttons(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(12.0);
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add);
+    // The row keeps the right-to-left layout from taking the window's full height.
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add);
+    });
 }

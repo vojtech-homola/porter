@@ -37,6 +37,8 @@ pub struct PorterApp {
     editor: Option<RemoteEditor>,
     preset_editor: Option<PresetEditor>,
     details: Option<TunnelKey>,
+    /// Preset name and its equivalent terminal command.
+    preset_command: Option<(String, String)>,
     confirm_remove: Option<RemoteId>,
     removing: HashSet<RemoteId>,
     reset_confirm: bool,
@@ -74,6 +76,7 @@ impl PorterApp {
             editor: None,
             preset_editor: None,
             details: None,
+            preset_command: None,
             confirm_remove: None,
             removing: HashSet::new(),
             reset_confirm: false,
@@ -304,6 +307,15 @@ impl PorterApp {
                     preset.file = Some(path);
                     self.dirty();
                 }
+            }
+            Action::PresetCommand(id, index) => {
+                self.preset_command = self.remote(id).and_then(|r| {
+                    let preset = r.presets.get(index)?;
+                    Some((
+                        preset.name.clone(),
+                        porter::ssh::shell_command(&r.target, &preset.ports),
+                    ))
+                });
             }
             Action::RemovePreset(id, index) => {
                 let keys = self.preset_keys(id, index);

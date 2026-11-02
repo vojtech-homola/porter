@@ -197,6 +197,8 @@ pub enum Action {
     RemovePreset(RemoteId, usize),
     StartPreset(RemoteId, usize),
     StopPreset(RemoteId, usize),
+    /// Shows the terminal command equivalent to running the whole preset.
+    PresetCommand(RemoteId, usize),
 }
 /// What every port row needs besides the port itself.
 struct Rows<'a> {
@@ -548,6 +550,13 @@ fn preset_section(
                             }
                             if button(ui, "Save as…", &context, true).clicked() {
                                 actions.push(Action::SavePreset(remote_id, index, true));
+                                ui.close();
+                            }
+                            let command =
+                                button(ui, "Show SSH command", &context, !preset.ports.is_empty())
+                                    .on_disabled_hover_text("The preset has no ports.");
+                            if command.clicked() {
+                                actions.push(Action::PresetCommand(remote_id, index));
                                 ui.close();
                             }
                             ui.separator();
