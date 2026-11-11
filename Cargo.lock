@@ -2570,6 +2570,7 @@ version = "0.2.0"
 dependencies = [
  "directories",
  "eframe",
+ "egui",
  "libc",
  "libproc",
  "rfd",
