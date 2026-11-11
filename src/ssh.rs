@@ -84,7 +84,7 @@ pub fn args(target: &SshTarget, forward: Option<&PortConfig>) -> Vec<String> {
         "ConnectTimeout=15",
         "ServerAliveInterval=15",
         "ServerAliveCountMax=3",
-        "StrictHostKeyChecking=ask",
+        // StrictHostKeyChecking is left to the user's SSH config; OpenSSH defaults to ask.
         "FingerprintHash=sha256",
         "VerifyHostKeyDNS=no",
         "UpdateHostKeys=no",
@@ -253,7 +253,7 @@ mod tests {
             ["-J", "a@bastion1:2200,[::2]:22", "--", "::1"]
         );
         assert!(a.contains(&"-l".into()));
-        assert!(a.contains(&"StrictHostKeyChecking=ask".into()));
+        assert!(!a.iter().any(|x| x.starts_with("StrictHostKeyChecking")));
     }
     #[test]
     fn shell_command_combines_forwards() {
