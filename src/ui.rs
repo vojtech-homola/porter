@@ -199,6 +199,10 @@ pub enum Action {
     StopPreset(RemoteId, usize),
     /// Shows the terminal command equivalent to running the whole preset.
     PresetCommand(RemoteId, usize),
+    /// Shows the terminal command equivalent to running one port.
+    PortCommand(TunnelKey),
+    /// Shows the terminal command for every port of a remote, presets included.
+    RemoteCommand(RemoteId),
 }
 /// What every port row needs besides the port itself.
 struct Rows<'a> {
@@ -368,6 +372,17 @@ pub fn remote_rows(
                                     }
                                     if button(ui, "Forget password", &name, true).clicked() {
                                         actions.push(Action::Forget(remote.id));
+                                        ui.close();
+                                    }
+                                    let command = button(
+                                        ui,
+                                        "Show SSH command",
+                                        &name,
+                                        remote.all_ports().next().is_some(),
+                                    )
+                                    .on_disabled_hover_text("The remote has no ports.");
+                                    if command.clicked() {
+                                        actions.push(Action::RemoteCommand(remote.id));
                                         ui.close();
                                     }
                                     ui.separator();
@@ -938,12 +953,8 @@ fn port_row(
                         actions.push(Action::Details(key));
                         ui.close();
                     }
-                    let (copy, address) = match port.direction {
-                        Forward::Local => ("Copy local address", port.local_port),
-                        Forward::Remote => ("Copy remote address", port.remote_port),
-                    };
-                    if button(ui, copy, &context, true).clicked() {
-                        ui.ctx().copy_text(format!("127.0.0.1:{address}"));
+                    if button(ui, "Show SSH command", &context, true).clicked() {
+                        actions.push(Action::PortCommand(key));
                         ui.close();
                     }
                     if theme::checkbox(

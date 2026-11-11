@@ -37,8 +37,8 @@ pub struct PorterApp {
     editor: Option<RemoteEditor>,
     preset_editor: Option<PresetEditor>,
     details: Option<TunnelKey>,
-    /// Preset name and its equivalent terminal command.
-    preset_command: Option<(String, String)>,
+    /// What the command runs, and the equivalent terminal command.
+    ssh_command: Option<(String, String)>,
     confirm_remove: Option<RemoteId>,
     removing: HashSet<RemoteId>,
     reset_confirm: bool,
@@ -76,7 +76,7 @@ impl PorterApp {
             editor: None,
             preset_editor: None,
             details: None,
-            preset_command: None,
+            ssh_command: None,
             confirm_remove: None,
             removing: HashSet::new(),
             reset_confirm: false,
@@ -309,11 +309,29 @@ impl PorterApp {
                 }
             }
             Action::PresetCommand(id, index) => {
-                self.preset_command = self.remote(id).and_then(|r| {
+                self.ssh_command = self.remote(id).and_then(|r| {
                     let preset = r.presets.get(index)?;
                     Some((
-                        preset.name.clone(),
+                        format!("the forwards of preset \"{}\"", preset.name),
                         porter::ssh::shell_command(&r.target, &preset.ports),
+                    ))
+                });
+            }
+            Action::RemoteCommand(id) => {
+                self.ssh_command = self.remote(id).map(|r| {
+                    let ports: Vec<_> = r.all_ports().cloned().collect();
+                    (
+                        format!("all forwards of {}", r.display_name()),
+                        porter::ssh::shell_command(&r.target, &ports),
+                    )
+                });
+            }
+            Action::PortCommand(key) => {
+                self.ssh_command = self.remote(key.remote_id).and_then(|r| {
+                    let port = r.port(key.port_id)?;
+                    Some((
+                        format!("the forward {}", ui::port_summary(port)),
+                        porter::ssh::shell_command(&r.target, std::slice::from_ref(port)),
                     ))
                 });
             }

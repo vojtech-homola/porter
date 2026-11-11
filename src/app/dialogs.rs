@@ -176,7 +176,7 @@ impl PorterApp {
                 self.details = None;
             }
         }
-        if let Some((name, command)) = &self.preset_command {
+        if let Some((subject, command)) = &self.ssh_command {
             let mut open = true;
             let mut close = false;
             dialog("SSH command")
@@ -184,7 +184,7 @@ impl PorterApp {
                 .default_width(460.0)
                 .show(ctx, |ui| {
                     ui.label(format!(
-                        "Runs the forwards of preset \"{name}\" in a terminal until you press Ctrl+C."
+                        "Runs {subject} in a terminal until you press Ctrl+C."
                     ));
                     ui.add_space(6.0);
                     egui::Frame::new()
@@ -208,7 +208,7 @@ impl PorterApp {
                     });
                 });
             if !open || close {
-                self.preset_command = None;
+                self.ssh_command = None;
             }
         }
         if let Some(id) = self.confirm_remove {
