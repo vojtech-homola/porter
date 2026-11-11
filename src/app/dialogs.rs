@@ -258,7 +258,7 @@ impl PorterApp {
             } else {
                 "Review SSH host fingerprint"
             })
-            .id(egui::Id::new(("auth", key, s.attempt.0, prompt.id)))
+            .id(egui::Id::unique(("auth", key, s.attempt.0, prompt.id)))
             .open(&mut open)
             .show(ctx, |ui| {
                 if let Some(endpoint) = &s.endpoint {

@@ -20,10 +20,13 @@ impl TrayController {
         let exit = MenuItem::new("Exit Porter", true, None);
         menu.append_items(&[&show, &exit])
             .map_err(|e| e.to_string())?;
-        let icon = TrayIconBuilder::new()
-            .with_tooltip("Porter")
-            .with_icon(crate::icon::tray_icon()?)
-            .with_icon_as_template(cfg!(target_os = "macos"))
+        let builder = TrayIconBuilder::new().with_tooltip("Porter");
+        let tray_icon = crate::icon::tray_icon()?;
+        #[cfg(target_os = "macos")]
+        let builder = builder.with_icon_templated(tray_icon);
+        #[cfg(not(target_os = "macos"))]
+        let builder = builder.with_icon(tray_icon);
+        let icon = builder
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(cfg!(target_os = "macos"))
             .build()

@@ -15,11 +15,7 @@ fn labeled(
 ) -> egui::Response {
     let response = ui.add_enabled(enabled, button);
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::Button,
-            enabled,
-            format!("{label}: {context}"),
-        )
+        egui::WidgetInfo::labeled(egui::Role::Button, enabled, format!("{label}: {context}"))
     });
     response
 }
@@ -55,7 +51,7 @@ fn options_menu(
         ui.painter()
             .circle_filled(response.rect.center() + vec2(dx, 0.0), 1.6, color);
     }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     response.on_hover_text(hover);
 }
 /// A tinted chip with a bold arrow pointing to the side where clients connect; each
@@ -72,7 +68,7 @@ fn direction_button(
     // The remote port field leaves 8 points free on its right; center the chip between
     // the two port fields rather than in its own column.
     let rect = rect.translate(vec2(-4.0, 0.0));
-    let response = ui.interact(rect, ui.id().with("direction"), egui::Sense::click());
+    let response = ui.interact(rect, ui.scope_id().with("direction"), egui::Sense::click());
     let palette = theme::palette(ui);
     let (color, sign) = match direction {
         Forward::Local => (palette.accent_text, 1.0),
@@ -98,11 +94,7 @@ fn direction_button(
         stroke,
     );
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::Button,
-            enabled,
-            format!("{label}: {context}"),
-        )
+        egui::WidgetInfo::labeled(egui::Role::Button, enabled, format!("{label}: {context}"))
     });
     let response = response.on_hover_text(hover);
     if enabled {
@@ -332,7 +324,7 @@ pub fn remote_rows(
                         let response = chevron(ui, remote.expanded);
                         response.widget_info(|| {
                             egui::WidgetInfo::labeled(
-                                egui::WidgetType::Button,
+                                egui::Role::Button,
                                 true,
                                 format!("{expanded}: {name}"),
                             )
@@ -511,7 +503,7 @@ fn preset_section(
                 let response = chevron(ui, preset.expanded);
                 response.widget_info(|| {
                     egui::WidgetInfo::labeled(
-                        egui::WidgetType::Button,
+                        egui::Role::Button,
                         true,
                         format!("{toggle}: {context}"),
                     )
@@ -731,7 +723,7 @@ fn drag_handle(ui: &mut egui::Ui, key: TunnelKey, context: &str) -> egui::Respon
     }
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
-            egui::WidgetType::Other,
+            egui::Role::Unknown,
             ui.is_enabled(),
             format!("Move port: {context}"),
         )
@@ -864,7 +856,7 @@ fn port_row(
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         response.widget_info(|| {
             egui::WidgetInfo::labeled(
-                egui::WidgetType::Button,
+                egui::Role::Button,
                 true,
                 format!("{context}: {status}. Open details"),
             )
@@ -1109,7 +1101,7 @@ impl RemoteEditor {
         let mut result = None;
         let editing = self.remote_id.is_some();
         egui::Window::new(if editing { "Edit remote" } else { "Add remote" })
-            .id(egui::Id::new("remote_editor"))
+            .id(egui::Id::unique("remote_editor"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -1141,7 +1133,7 @@ impl RemoteEditor {
                             let response = ui.add_sized([width, 26.0], segment);
                             response.widget_info(|| {
                                 egui::WidgetInfo::selected(
-                                    egui::WidgetType::RadioButton,
+                                    egui::Role::RadioButton,
                                     true,
                                     selected,
                                     text,
@@ -1209,7 +1201,7 @@ impl RemoteEditor {
         label: egui::Id,
         entries: &[porter::ssh_config::SshHostEntry],
     ) {
-        let id = egui::Id::new("alias_field");
+        let id = egui::Id::unique("alias_field");
         // Read focus before the field runs: a click on a suggestion takes focus from the
         // field in this same frame, and the popup must still be there to receive it.
         let focused = ui.memory(|m| m.has_focus(id));
@@ -1273,7 +1265,7 @@ impl RemoteEditor {
             ));
             anchor = anchor.union(toggle.rect);
             toggle.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Choose SSH alias")
+                egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Choose SSH alias")
             });
             if toggle.on_hover_text("Choose SSH alias").clicked() {
                 let close = suggesting && self.alias_show_all;
@@ -1356,7 +1348,7 @@ impl PresetEditor {
         let mut open = true;
         let mut result = None;
         egui::Window::new("New preset")
-            .id(egui::Id::new("preset_editor"))
+            .id(egui::Id::unique("preset_editor"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
