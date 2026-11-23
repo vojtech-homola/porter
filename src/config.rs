@@ -170,6 +170,9 @@ pub struct PortConfig {
     pub auto_reconnect: bool,
     #[serde(default)]
     pub direction: Forward,
+    /// Listen on 0.0.0.0 instead of loopback so other computers can connect.
+    #[serde(default)]
+    pub listen_all: bool,
 }
 /// Which side listens: `Local` (ssh -L) makes the remote port reachable on this computer,
 /// `Remote` (ssh -R) makes the local port reachable on the remote host.
@@ -189,6 +192,15 @@ impl PortConfig {
             local_port: 8080,
             auto_reconnect: false,
             direction: Forward::Local,
+            listen_all: false,
+        }
+    }
+    /// The address the forward listens on, on this computer for -L or the remote for -R.
+    pub fn listen_address(&self) -> std::net::Ipv4Addr {
+        if self.listen_all {
+            std::net::Ipv4Addr::UNSPECIFIED
+        } else {
+            std::net::Ipv4Addr::LOCALHOST
         }
     }
     pub fn validate(&self) -> Result<(), String> {

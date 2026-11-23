@@ -109,8 +109,8 @@ impl crate::process::ManagedProcess for WindowsProcess {
             Ok(())
         }
     }
-    fn owns_listener(&self, port: u16) -> io::Result<bool> {
-        owns_listener(self.child.id(), port)
+    fn owns_listener(&self, address: std::net::Ipv4Addr, port: u16) -> io::Result<bool> {
+        owns_listener(self.child.id(), address, port)
     }
     fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
         self.child.stdout.take().map(|s| Box::new(s) as _)
@@ -119,7 +119,7 @@ impl crate::process::ManagedProcess for WindowsProcess {
         self.child.stderr.take().map(|s| Box::new(s) as _)
     }
 }
-pub fn owns_listener(pid: u32, port: u16) -> io::Result<bool> {
+pub fn owns_listener(pid: u32, address: std::net::Ipv4Addr, port: u16) -> io::Result<bool> {
     use windows_sys::Win32::{NetworkManagement::IpHelper::*, Networking::WinSock::AF_INET};
     let mut size = 0;
     unsafe {
@@ -165,7 +165,7 @@ pub fn owns_listener(pid: u32, port: u16) -> io::Result<bool> {
         return Ok(rows.iter().any(|r| {
             r.dwOwningPid == pid
                 && u16::from_be(r.dwLocalPort as u16) == port
-                && r.dwLocalAddr.to_ne_bytes() == [127, 0, 0, 1]
+                && r.dwLocalAddr.to_ne_bytes() == address.octets()
         }));
     }
     Err(io::Error::other("TCP table changed repeatedly"))
@@ -267,7 +267,8 @@ mod tests {
     fn listener_requires_matching_pid() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        assert!(owns_listener(std::process::id(), port).unwrap());
-        assert!(!owns_listener(0, port).unwrap());
+        let loopback = std::net::Ipv4Addr::LOCALHOST;
+        assert!(owns_listener(std::process::id(), loopback, port).unwrap());
+        assert!(!owns_listener(0, loopback, port).unwrap());
     }
 }

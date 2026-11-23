@@ -11,7 +11,7 @@ pub trait ManagedProcess: Send {
     fn try_wait(&mut self) -> io::Result<Option<i32>>;
     fn terminate(&mut self) -> io::Result<()>;
     /// WouldBlock means exit was observed but its status/descendant cleanup is pending.
-    fn owns_listener(&self, port: u16) -> io::Result<bool>;
+    fn owns_listener(&self, address: std::net::Ipv4Addr, port: u16) -> io::Result<bool>;
     fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>>;
     fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>>;
 }

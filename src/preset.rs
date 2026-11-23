@@ -28,6 +28,8 @@ struct FilePort {
     direction: Forward,
     #[serde(default)]
     auto_reconnect: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    listen_all: bool,
 }
 
 /// Adds the preset in `path` to the remote; a file without a name is named after the file.
@@ -50,6 +52,7 @@ pub fn load_into(remote: &mut RemoteConfig, path: &Path) -> Result<(), String> {
             local_port: p.local_port,
             auto_reconnect: p.auto_reconnect,
             direction: p.direction,
+            listen_all: p.listen_all,
         };
         port.validate()?;
         ports.push(port);
@@ -75,6 +78,7 @@ pub fn save(path: &Path, preset: &PresetConfig) -> Result<(), String> {
                 local_port: p.local_port,
                 direction: p.direction,
                 auto_reconnect: p.auto_reconnect,
+                listen_all: p.listen_all,
             })
             .collect(),
     };

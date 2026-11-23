@@ -103,10 +103,10 @@ pub fn args(target: &SshTarget, forward: Option<&PortConfig>) -> Vec<String> {
     args
 }
 fn forward_args(port: &PortConfig) -> [String; 2] {
-    let (local, remote) = (port.local_port, port.remote_port);
+    let (local, remote, listen) = (port.local_port, port.remote_port, port.listen_address());
     match port.direction {
-        Forward::Local => ["-L".into(), format!("127.0.0.1:{local}:127.0.0.1:{remote}")],
-        Forward::Remote => ["-R".into(), format!("127.0.0.1:{remote}:127.0.0.1:{local}")],
+        Forward::Local => ["-L".into(), format!("{listen}:{local}:127.0.0.1:{remote}")],
+        Forward::Remote => ["-R".into(), format!("{listen}:{remote}:127.0.0.1:{local}")],
     }
 }
 /// A command to paste into a terminal that holds all `ports` open in one blocking session.
@@ -281,5 +281,8 @@ mod tests {
         let remote = args(&target, Some(&port(Forward::Remote)));
         assert!(remote.contains(&"-R".into()) && remote.contains(&"-v".into()));
         assert!(remote.contains(&"127.0.0.1:80:127.0.0.1:8080".into()));
+        let mut lan = port(Forward::Local);
+        lan.listen_all = true;
+        assert!(args(&target, Some(&lan)).contains(&"0.0.0.0:8080:127.0.0.1:80".into()));
     }
 }

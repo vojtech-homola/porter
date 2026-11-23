@@ -759,7 +759,9 @@ fn tick_entry(
         }
         if run.phase == Phase::Tunnel {
             let ready = match e.spec.port.direction {
-                Forward::Local => run.process.owns_listener(e.spec.port.local_port),
+                Forward::Local => run
+                    .process
+                    .owns_listener(e.spec.port.listen_address(), e.spec.port.local_port),
                 // The listener is on the host; trust SSH's debug log of the server's reply.
                 // ExitOnForwardFailure ends SSH if the host refuses the forward.
                 Forward::Remote => Ok(e.snapshot.status == TunnelStatus::Listening
@@ -1160,7 +1162,7 @@ mod tests {
                 Ok(())
             }
         }
-        fn owns_listener(&self, _: u16) -> io::Result<bool> {
+        fn owns_listener(&self, _: std::net::Ipv4Addr, _: u16) -> io::Result<bool> {
             let state = self.0.lock().unwrap();
             if state.listener_exit_pending {
                 Err(io::Error::from(io::ErrorKind::WouldBlock))

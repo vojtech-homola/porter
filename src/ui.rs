@@ -773,20 +773,18 @@ fn port_row(
                 egui::Frame::popup(ui.style()).show(ui, |ui| ui.label(port_summary(port)));
             });
     }
-    let (local, remote) = (port.local_port, port.remote_port);
+    let (local, remote, listen) = (port.local_port, port.remote_port, port.listen_address());
     // The arrow points to the side where clients connect.
     let (label, mut hover) = match port.direction {
         Forward::Local => (
             "Remote to local",
             format!(
-                "Remote port {remote} is reachable on this computer at 127.0.0.1:{local} (ssh -L)."
+                "Remote port {remote} is reachable on this computer at {listen}:{local} (ssh -L)."
             ),
         ),
         Forward::Remote => (
             "Local to remote",
-            format!(
-                "Local port {local} is reachable on the remote at 127.0.0.1:{remote} (ssh -R)."
-            ),
+            format!("Local port {local} is reachable on the remote at {listen}:{remote} (ssh -R)."),
         ),
     };
     hover.push_str(if snapshot.active {
@@ -955,6 +953,28 @@ fn port_row(
                         &mut port.auto_reconnect,
                         "Auto reconnect",
                     )
+                    .changed()
+                    {
+                        actions.push(Action::Dirty);
+                    }
+                    let hover = match port.direction {
+                        Forward::Local => {
+                            "Listen on all interfaces so other computers on the \
+                            network can connect. The firewall must allow the port."
+                        }
+                        Forward::Remote => {
+                            "Listen on all interfaces of the remote. The SSH \
+                            server needs GatewayPorts clientspecified, or it keeps loopback."
+                        }
+                    };
+                    if theme::checkbox(
+                        ui,
+                        !snapshot.active,
+                        &mut port.listen_all,
+                        "Listen on 0.0.0.0",
+                    )
+                    .on_hover_text(hover)
+                    .on_disabled_hover_text("Stop the tunnel to change the listen address.")
                     .changed()
                     {
                         actions.push(Action::Dirty);

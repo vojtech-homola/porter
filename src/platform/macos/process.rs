@@ -124,8 +124,8 @@ impl ManagedProcess for MacProcess {
         // The supervisor reacts to EOF or a stop byte without blocking the UI worker.
         self.control.shutdown(Shutdown::Write)
     }
-    fn owns_listener(&self, port: u16) -> io::Result<bool> {
-        owns_listener(self.ssh_pid, port)
+    fn owns_listener(&self, address: std::net::Ipv4Addr, port: u16) -> io::Result<bool> {
+        owns_listener(self.ssh_pid, address, port)
     }
     fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
         self.supervisor.stdout.take().map(|s| Box::new(s) as _)
@@ -216,7 +216,7 @@ pub fn run_helper_if_requested() -> bool {
     std::process::exit(code);
 }
 
-pub fn owns_listener(pid: u32, port: u16) -> io::Result<bool> {
+pub fn owns_listener(pid: u32, address: std::net::Ipv4Addr, port: u16) -> io::Result<bool> {
     if pid == 0 {
         return Ok(false);
     }
@@ -247,10 +247,10 @@ pub fn owns_listener(pid: u32, port: u16) -> io::Result<bool> {
         }
         // SAFETY: soi_kind identifies the TCP union member; AF_INET identifies the IPv4 address.
         let tcp = unsafe { socket.psi.soi_proto.pri_tcp };
-        let address = unsafe { tcp.tcpsi_ini.insi_laddr.ina_46.i46a_addr4.s_addr };
+        let local = unsafe { tcp.tcpsi_ini.insi_laddr.ina_46.i46a_addr4.s_addr };
         if tcp.tcpsi_state == 1
             && u16::from_be(tcp.tcpsi_ini.insi_lport as u16) == port
-            && address.to_ne_bytes() == [127, 0, 0, 1]
+            && local.to_ne_bytes() == address.octets()
         {
             return Ok(true);
         }
@@ -265,10 +265,17 @@ mod tests {
     fn listener_requires_the_process_and_exact_loopback_address() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        assert!(owns_listener(std::process::id(), port).unwrap());
-        assert!(!owns_listener(0, port).unwrap());
+        let (loopback, any) = (
+            std::net::Ipv4Addr::LOCALHOST,
+            std::net::Ipv4Addr::UNSPECIFIED,
+        );
+        assert!(owns_listener(std::process::id(), loopback, port).unwrap());
+        assert!(!owns_listener(0, loopback, port).unwrap());
+        assert!(!owns_listener(std::process::id(), any, port).unwrap());
         let wildcard = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
-        assert!(!owns_listener(std::process::id(), wildcard.local_addr().unwrap().port()).unwrap());
+        let wildcard = wildcard.local_addr().unwrap().port();
+        assert!(!owns_listener(std::process::id(), loopback, wildcard).unwrap());
+        assert!(owns_listener(std::process::id(), any, wildcard).unwrap());
     }
     #[test]
     fn owner_disconnect_kills_the_process_group() {
