@@ -9,6 +9,7 @@ use eframe::egui;
 use porter::{
     auth::{PromptKind, Secret},
     config::*,
+    platform::autostart,
     preset,
     ssh_config::{DiscoveryWorker, SshHostEntry},
     storage::{LoadOutcome, PersistenceState, StorageWorker, StoreCommand, StoreEvent},
@@ -33,6 +34,13 @@ pub struct PorterApp {
     action_error: Option<String>,
     credential_error: Option<String>,
     tray_error: Option<String>,
+    autostart_error: Option<String>,
+    /// Arguments the login item passes back to Porter.
+    login_args: Vec<String>,
+    /// Started at login: stay hidden if the loaded settings provide a tray icon.
+    background: bool,
+    /// eframe shows the window after its first frame, so a background start hides it again.
+    hide_frames: u8,
     persistence: PersistenceState,
     editor: Option<RemoteEditor>,
     preset_editor: Option<PresetEditor>,
@@ -50,7 +58,13 @@ pub struct PorterApp {
     focus_add_remote: bool,
 }
 impl PorterApp {
-    pub fn new(path: PathBuf, instance: SingleInstanceGuard, ctx: egui::Context) -> Self {
+    pub fn new(
+        path: PathBuf,
+        instance: SingleInstanceGuard,
+        ctx: egui::Context,
+        login_args: Vec<String>,
+        background: bool,
+    ) -> Self {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new({
             let ctx = ctx.clone();
             move || ctx.request_repaint()
@@ -72,6 +86,10 @@ impl PorterApp {
             action_error: None,
             credential_error: None,
             tray_error: None,
+            autostart_error: None,
+            login_args,
+            background,
+            hide_frames: if background { 3 } else { 0 },
             persistence: PersistenceState::default(),
             editor: None,
             preset_editor: None,
@@ -429,6 +447,11 @@ impl eframe::App for PorterApp {
                         {
                             self.credential_error = Some(error);
                         }
+                        // Keeps the login item pointing at this executable after a move.
+                        // Debug builds would redirect it to target/debug.
+                        if c.settings.start_at_login && !cfg!(debug_assertions) {
+                            self.autostart_error = autostart::set(true, &self.login_args).err();
+                        }
                         self.config = Some(c);
                         self.load_error = None;
                         self.persistence = PersistenceState::default();
@@ -481,6 +504,19 @@ impl eframe::App for PorterApp {
         }
         if !tray_requested {
             self.tray = None;
+        }
+        if self.hide_frames > 0 {
+            self.hide_frames -= 1;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            ctx.request_repaint();
+        }
+        if self.background && (self.config.is_some() || self.load_error.is_some()) {
+            self.background = false;
+            // Without a tray icon there would be no way to reach a hidden window.
+            if self.tray.is_none() {
+                self.hide_frames = 0;
+                Self::show_window(ctx);
+            }
         }
         let commands = self.tray.as_ref().map(|t| t.poll()).unwrap_or_default();
         for command in commands {
@@ -602,6 +638,20 @@ impl eframe::App for PorterApp {
                                 self.dirty();
                             }
                             if let Some(c) = &mut self.config {
+                                let mut login = c.settings.start_at_login;
+                                if theme::checkbox(ui, true, &mut login, "Start at login").changed()
+                                {
+                                    match autostart::set(login, &self.login_args) {
+                                        Ok(()) => {
+                                            c.settings.start_at_login = login;
+                                            self.autostart_error = None;
+                                            self.dirty();
+                                        }
+                                        Err(e) => self.autostart_error = Some(e),
+                                    }
+                                }
+                            }
+                            if let Some(c) = &mut self.config {
                                 ui.separator();
                                 let changed = ui
                                     .horizontal(|ui| {
@@ -676,6 +726,7 @@ impl eframe::App for PorterApp {
                     &self.action_error,
                     &self.credential_error,
                     &self.tray_error,
+                    &self.autostart_error,
                 ]
                 .into_iter()
                 .flatten()

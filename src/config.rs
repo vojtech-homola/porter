@@ -62,6 +62,7 @@ impl Default for AppConfig {
 #[serde(default)]
 pub struct AppSettings {
     pub minimize_to_tray: bool,
+    pub start_at_login: bool,
     pub theme: ThemeMode,
 }
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

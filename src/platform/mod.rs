@@ -1,5 +1,6 @@
 //! Native process, authentication, activation, and storage capabilities.
 pub mod activation;
+pub mod autostart;
 #[cfg(windows)]
 pub mod credentials;
 #[cfg(target_os = "macos")]

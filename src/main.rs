@@ -19,21 +19,25 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let mut path = if !args.is_empty() {
-        if args.len() == 2 && args[0] == "--config" {
-            std::path::PathBuf::from(&args[1])
-        } else {
-            fatal("Usage: porter [--config PATH]");
-            return Ok(());
-        }
-    } else {
-        match porter::config::default_config_path() {
-            Ok(path) => path,
-            Err(e) => {
-                fatal(&e);
+    let mut background = false;
+    let mut custom_path = None;
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        match (arg.to_str(), args.len()) {
+            (Some("--background"), _) => background = true,
+            (Some("--config"), 1..) => custom_path = args.next().map(std::path::PathBuf::from),
+            _ => {
+                fatal("Usage: porter [--background] [--config PATH]");
                 return Ok(());
             }
+        }
+    }
+    let custom_config = custom_path.is_some();
+    let mut path = match custom_path.map_or_else(porter::config::default_config_path, Ok) {
+        Ok(path) => path,
+        Err(e) => {
+            fatal(&e);
+            return Ok(());
         }
     };
     if path.is_relative() {
@@ -54,6 +58,10 @@ fn main() -> eframe::Result {
                 return Ok(());
             }
         };
+    }
+    let mut login_args = vec!["--background".to_owned()];
+    if custom_config {
+        login_args.extend(["--config".into(), path.display().to_string()]);
     }
     let instance = match single_instance::acquire(&path) {
         Ok(single_instance::SingleInstanceStart::Primary(s)) => s,
@@ -80,6 +88,8 @@ fn main() -> eframe::Result {
                 path,
                 instance,
                 cc.egui_ctx.clone(),
+                login_args,
+                background,
             )))
         }),
     )
