@@ -64,6 +64,9 @@ pub struct AppSettings {
     pub minimize_to_tray: bool,
     pub start_at_login: bool,
     pub theme: ThemeMode,
+    pub check_for_updates: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_update_check: Option<u64>,
 }
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]

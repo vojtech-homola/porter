@@ -4,6 +4,7 @@ use crate::{
     theme,
     tray::{TrayCommand, TrayController},
     ui::{self, Action, PresetEditor, RemoteEditor},
+    update,
 };
 use eframe::egui;
 use porter::{
@@ -35,8 +36,10 @@ pub struct PorterApp {
     credential_error: Option<String>,
     tray_error: Option<String>,
     autostart_error: Option<String>,
-    /// Arguments the login item passes back to Porter.
-    login_args: Vec<String>,
+    custom_config: Option<PathBuf>,
+    updater: update::Updater,
+    update_instance: Option<update::install::RunningApp>,
+    show_updates: bool,
     /// Started at login: stay hidden if the loaded settings provide a tray icon.
     background: bool,
     /// eframe shows the window after its first frame, so a background start hides it again.
@@ -62,7 +65,7 @@ impl PorterApp {
         path: PathBuf,
         instance: SingleInstanceGuard,
         ctx: egui::Context,
-        login_args: Vec<String>,
+        custom_config: bool,
         background: bool,
     ) -> Self {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new({
@@ -77,7 +80,7 @@ impl PorterApp {
             supervisor: TunnelSupervisor::with_backend_for_config(
                 Arc::new(porter::process::NativeProcessBackend),
                 wake,
-                Some(path),
+                Some(path.clone()),
             ),
             instance: instance.start_signal_pump(ctx),
             tray: None,
@@ -87,7 +90,10 @@ impl PorterApp {
             credential_error: None,
             tray_error: None,
             autostart_error: None,
-            login_args,
+            custom_config: custom_config.then_some(path),
+            updater: update::Updater::default(),
+            update_instance: update::install::RunningApp::register(),
+            show_updates: false,
             background,
             hide_frames: if background { 3 } else { 0 },
             persistence: PersistenceState::default(),
@@ -105,6 +111,14 @@ impl PorterApp {
             password: String::new(),
             focus_add_remote: false,
         }
+    }
+    fn can_restart(&self, snapshots: &HashMap<TunnelKey, TunnelSnapshot>) -> bool {
+        self.config.is_some()
+            && self.persistence.can_exit()
+            && !self.supervisor.credentials_pending()
+            && self.editor.is_none()
+            && self.preset_editor.is_none()
+            && !snapshots.values().any(|s| s.active)
     }
     fn dirty(&mut self) {
         self.persistence.edited(Instant::now());
@@ -450,13 +464,19 @@ impl eframe::App for PorterApp {
                         // Keeps the login item pointing at this executable after a move.
                         // Debug builds would redirect it to target/debug.
                         if c.settings.start_at_login && !cfg!(debug_assertions) {
-                            self.autostart_error = autostart::set(true, &self.login_args).err();
+                            self.autostart_error =
+                                autostart::set(true, self.custom_config.as_deref()).err();
                         }
                         self.config = Some(c);
+                        update::install::ready();
                         self.load_error = None;
                         self.persistence = PersistenceState::default();
                     }
                     LoadOutcome::RecoveryRequired(e) => {
+                        // Let the helper restore the old version if this one cannot load the config.
+                        if update::install::starting_update() {
+                            self.closing = true;
+                        }
                         self.config = None;
                         self.load_error = Some(e);
                     }
@@ -572,7 +592,23 @@ impl eframe::App for PorterApp {
         if let Some(at) = self.persistence.save_at {
             ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
         }
-        if self.closing {
+        if let Some(config) = &mut self.config {
+            let (restart, changed) = self.updater.poll(ctx, &mut config.settings);
+            if changed {
+                self.dirty();
+            }
+            self.closing |= restart;
+        }
+        // Terminal updates target only the default configuration, and must
+        // never interrupt a tunnel or discard an unfinished edit.
+        if self.custom_config.is_none()
+            && self.can_restart(&snapshots)
+            && let Some(instance) = &mut self.update_instance
+        {
+            ctx.request_repaint_after(Duration::from_secs(1));
+            self.closing |= instance.restart_requested();
+        }
+        if self.closing && !self.updater.installing() {
             for (key, s) in &snapshots {
                 if s.active {
                     self.send(SupervisorCommand::Stop {
@@ -606,6 +642,9 @@ impl eframe::App for PorterApp {
                 bottom: 12,
             }))
             .show(ui, |ui| {
+                if self.updater.installing() {
+                    ui.disable();
+                }
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let add_remote = ui.add_enabled(
@@ -619,7 +658,12 @@ impl eframe::App for PorterApp {
                         if add_remote.clicked() {
                             self.editor = Some(RemoteEditor::default());
                         }
-                        let settings = egui::Button::new("Settings").frame_when_inactive(false);
+                        let label = if self.updater.available() {
+                            "Settings • Update"
+                        } else {
+                            "Settings"
+                        };
+                        let settings = egui::Button::new(label).frame_when_inactive(false);
                         egui::containers::menu::MenuButton::from_button(settings).ui(ui, |ui| {
                             if ui.button("Refresh SSH config").clicked() {
                                 self.discovery.refresh();
@@ -641,7 +685,7 @@ impl eframe::App for PorterApp {
                                 let mut login = c.settings.start_at_login;
                                 if theme::checkbox(ui, true, &mut login, "Start at login").changed()
                                 {
-                                    match autostart::set(login, &self.login_args) {
+                                    match autostart::set(login, self.custom_config.as_deref()) {
                                         Ok(()) => {
                                             c.settings.start_at_login = login;
                                             self.autostart_error = None;
@@ -675,7 +719,10 @@ impl eframe::App for PorterApp {
                                 }
                             }
                             ui.separator();
-                            ui.label(egui::RichText::new("About").size(12.0).weak());
+                            if self.config.is_some() && ui.button("Updates…").clicked() {
+                                self.show_updates = true;
+                                ui.close();
+                            }
                             ui.label(concat!("Porter v", env!("CARGO_PKG_VERSION")));
                         });
                         let status = if self.persistence.saving.is_some() {

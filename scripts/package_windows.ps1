@@ -11,10 +11,11 @@ $targetDirectory = $metadata.target_directory
 
 $dist = Join-Path $targetDirectory 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
-$archive = Join-Path $dist "porter-$version.zip"
+$archive = Join-Path $dist "porter-$version-windows-x64.zip"
 
 Compress-Archive -Force -DestinationPath $archive -LiteralPath @(
     (Join-Path $targetDirectory 'release/porter.exe'),
+    'scripts/porterupdate.cmd',
     'LICENSE'
 )
 Write-Host "Created $archive"

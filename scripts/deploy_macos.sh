@@ -13,12 +13,23 @@ lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchSe
 
 mkdir -p "$HOME/Applications"
 staging=$(mktemp -d "$HOME/Applications/.porter-deploy.XXXXXXXX")
-trap 'rm -rf "$staging"' EXIT
+cleanup() {
+  if [[ -e "$staging/previous" ]]; then
+    echo "Previous installation preserved in $staging/previous." >&2
+  else
+    rm -rf "$staging"
+  fi
+}
+trap cleanup EXIT
 # Keep the staging bundle outside target/ so Spotlight finds only the installed copy.
 bash scripts/bundle_macos.sh "$staging/Porter.app"
 
-status=0
-pgrep -f "^$destination/Contents/MacOS/porter([[:space:]]|$)" >/dev/null || status=$?
+# Look up the executable itself, including launches via the terminal symlink.
+status=1
+if [[ -f "$destination/Contents/MacOS/porter" ]]; then
+  status=0
+  lsof -t "$destination/Contents/MacOS/porter" >/dev/null || status=$?
+fi
 case "$status" in
   0)
     echo "Porter is running from $destination. Quit it through the tray menu and deploy again." >&2
@@ -31,7 +42,16 @@ case "$status" in
     ;;
 esac
 
-rm -rf "$destination"
-mv "$staging/Porter.app" "$destination"
-"$lsregister" -f "$destination"
+codesign --verify --strict "$staging/Porter.app"
+if [[ -e "$destination" ]]; then
+  mv "$destination" "$staging/previous"
+fi
+if ! mv "$staging/Porter.app" "$destination" || ! "$lsregister" -f "$destination"; then
+  if [[ -e "$destination" ]]; then mv "$destination" "$staging/Porter.app"; fi
+  if [[ -e "$staging/previous" ]]; then mv "$staging/previous" "$destination"; fi
+  echo "Deployment failed." >&2
+  exit 1
+fi
+rm -rf "$staging/previous"
+bash install.sh --link-commands
 printf 'Installed %s\n' "$destination"

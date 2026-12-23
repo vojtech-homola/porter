@@ -1,0 +1,107 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.cargo.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read Cargo version and verify pushed tag
+        id: cargo
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "$version" ]]; then
+            echo "::error::Expected tag $version from Cargo.toml, got $GITHUB_REF_NAME"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+          - os: macos-latest
+            platform: macos-arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      ARCHIVE: porter-${{ needs.version.outputs.version }}-${{ matrix.platform }}.zip
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install --no-self-update
+      - name: Package Windows executable
+        if: runner.os == 'Windows'
+        run: ./scripts/package_windows.ps1
+      - name: Package macOS app
+        if: runner.os == 'macOS'
+        run: |
+          bash scripts/bundle_macos.sh target/macos.noindex/Porter.app
+          codesign --verify --strict target/macos.noindex/Porter.app
+          mkdir -p target/dist
+          ditto -c -k --keepParent target/macos.noindex/Porter.app "target/dist/$ARCHIVE"
+      - name: Test desktop startup and rollback
+        run: cargo test --locked --release --bin porter update::install::tests
+      - name: Check installer, signature, checksum and packaged binary
+        shell: bash
+        run: bash scripts/check_package.sh "${{ needs.version.outputs.version }}" "${{ matrix.platform }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: target/dist/${{ env.ARCHIVE }}
+          archive: false
+          if-no-files-found: error
+
+  assemble:
+    needs: [version, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+          skip-decompress: true
+      - name: Ensure signing tools are available
+        run: |
+          if ! /usr/bin/python3 -c 'import cryptography'; then
+            sudo apt-get update -qq
+            sudo apt-get install -y python3-cryptography
+          fi
+      - name: Prepare release checksums
+        working-directory: dist
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          sha256sum "porter-$VERSION-windows-x64.zip" "porter-$VERSION-macos-arm64.zip" > SHA256SUMS
+      - name: Test release signing with a disposable key
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: dist
+        run: /usr/bin/python3 ../scripts/sign_release.py --test
+      - name: Sign and verify release checksums
+        if: github.event_name == 'push'
+        working-directory: dist
+        env:
+          UPDATE_KEY: ${{ secrets.PORTER_UPDATE_KEY }}
+        run: /usr/bin/python3 ../scripts/sign_release.py
+      - name: Publish signed release
+        if: github.event_name == 'push'
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes ./porter-*.zip SHA256SUMS SHA256SUMS.sig SHA256SUMS.ssh

@@ -1,8 +1,16 @@
 //! Start at login: an HKCU Run value on Windows, a LaunchAgent on macOS.
 //! Neither needs admin rights. The entry points at the running executable.
 
+pub fn set(enabled: bool, config: Option<&std::path::Path>) -> Result<(), String> {
+    let mut args = vec!["--background".to_owned()];
+    if let Some(path) = config {
+        args.extend(["--config".into(), path.display().to_string()]);
+    }
+    set_login_item(enabled, &args)
+}
+
 #[cfg(windows)]
-pub fn set(enabled: bool, args: &[String]) -> Result<(), String> {
+fn set_login_item(enabled: bool, args: &[String]) -> Result<(), String> {
     use windows_sys::Win32::{
         Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
         System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW},
@@ -46,7 +54,7 @@ pub fn set(enabled: bool, args: &[String]) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-pub fn set(enabled: bool, args: &[String]) -> Result<(), String> {
+fn set_login_item(enabled: bool, args: &[String]) -> Result<(), String> {
     let home = std::env::var_os("HOME").ok_or("Cannot locate the home directory.")?;
     let path = std::path::PathBuf::from(home).join("Library/LaunchAgents/dev.Porter.Porter.plist");
     let result = if enabled {
