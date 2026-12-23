@@ -1,15 +1,27 @@
-# Install a signed Windows release, or check a local release directory.
+# Install a signed Windows release, add the Start menu shortcut, or check a local package.
 # Keep parameter binding and preferences local when run through irm | iex.
 & {
     [CmdletBinding(DefaultParameterSetName = 'Install')]
     param(
         [Parameter(Mandatory, ParameterSetName = 'Check')][string] $CheckDirectory,
-        [Parameter(Mandatory, ParameterSetName = 'Check')][string] $Version
+        [Parameter(Mandatory, ParameterSetName = 'Check')][string] $Version,
+        [Parameter(Mandatory, ParameterSetName = 'Shortcut')][switch] $ShortcutOnly
     )
     $ErrorActionPreference = 'Stop'
     $repo = 'vojtech-homola/porter'
     $signer = 'porter ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFETZme25Xw3V5ymjx/SWsMlaVB2SsQmPjtqMF8qFmZI'
     $install = $PSCmdlet.ParameterSetName -eq 'Install'
+
+    function New-PorterShortcut([string] $Executable) {
+        $programs = [Environment]::GetFolderPath('Programs', 'Create')
+        $path = Join-Path $programs 'Porter.lnk'
+        $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
+        $shortcut.TargetPath = $Executable
+        $shortcut.Arguments = ''
+        $shortcut.WorkingDirectory = Split-Path -Parent $Executable
+        $shortcut.IconLocation = "$Executable,0"
+        $shortcut.Save()
+    }
 
     function Confirm-PorterManifest {
         [IO.File]::WriteAllText("$work/signers", "$signer`n", [Text.Encoding]::ASCII)
@@ -38,10 +50,16 @@
     if ($env:OS -ne 'Windows_NT' -or ($env:PROCESSOR_ARCHITEW6432, $env:PROCESSOR_ARCHITECTURE -notcontains 'AMD64')) {
         throw 'Porter requires x64 Windows.'
     }
+    $bin = Join-Path $env:USERPROFILE '.local\bin'
+    $destination = Join-Path $bin 'porter.exe'
+    if ($ShortcutOnly) {
+        if (!(Test-Path -LiteralPath $destination -PathType Leaf)) { throw "Missing $destination." }
+        New-PorterShortcut $destination
+        return
+    }
     $keygen = Get-Command ssh-keygen.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (!$keygen) { throw 'Install OpenSSH Client in Windows Optional Features and retry.' }
     if ($install) {
-        $bin = Join-Path $env:USERPROFILE '.local\bin'
         $Version = (Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest").tag_name
     } else {
         $bin = (Resolve-Path -LiteralPath $CheckDirectory).Path
@@ -82,7 +100,6 @@
         } finally { $reader.Dispose() }
         if (!$install) { return }
 
-        $destination = Join-Path $bin 'porter.exe'
         if (Test-Path -LiteralPath $destination) {
             $current = [Diagnostics.FileVersionInfo]::GetVersionInfo($destination).ProductVersion
             if (!$current) { throw "Cannot identify installed version at $destination." }
@@ -99,6 +116,7 @@
         $process.WaitForExit()
         if ($process.ExitCode -ne 0) { throw 'Installation failed. Quit any running copy of Porter and retry.' }
         Copy-Item -LiteralPath $launcher -Destination $bin -Force
+        New-PorterShortcut $destination
         if (($env:Path -split ';') -notcontains $bin) {
             Write-Host "Add $bin to your user PATH to run porterupdate from any directory."
         }

@@ -24,8 +24,10 @@ The [Windows](install.ps1) and [macOS](install.sh) installers verify the signatu
 and checksum of the [latest release](https://github.com/vojtech-homola/porter/releases/latest)
 and open Porter. Reinstalling keeps your settings and saved passwords.
 
-Windows installs to `%USERPROFILE%\.local\bin\porter.exe`. The macOS app at
-`~/Applications/Porter.app` is ad-hoc signed and unnotarized.
+On Windows, press the Windows key, type **Porter** and press Enter. The Start
+menu shortcut opens `%USERPROFILE%\.local\bin\porter.exe` without needing
+`PATH` changes. The macOS app at `~/Applications/Porter.app` is ad-hoc signed
+and unnotarized.
 
 ## Updates
 
@@ -70,8 +72,9 @@ also need Visual Studio C++ Build Tools; on macOS, `xcode-select --install`.
 cargo build --locked --release
 ```
 
-VS Code tasks: **deploy_win** installs to `~/.local/bin`; **package_win** makes the
-portable Windows ZIP. **deploy_mac** (or `bash scripts/deploy_macos.sh`) builds an
+The **deploy_win** VS Code task installs to `~/.local/bin` and adds Porter to the
+Start menu. **package_win** makes the portable Windows ZIP.
+**deploy_mac** (or `bash scripts/deploy_macos.sh`) builds an
 ad-hoc signed `~/Applications/Porter.app` and registers it with macOS for Spotlight
 and Finder. Quit the installed Porter through its tray menu before deploying.
 For a bundle without installing, run `bash scripts/bundle_macos.sh`; it creates

@@ -27,4 +27,5 @@ try {
     if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged }
 }
 Copy-Item -LiteralPath "$PSScriptRoot/porterupdate.cmd" -Destination $bin -Force
-Write-Host "Installed $destination and porterupdate.cmd"
+& "$PSScriptRoot/../install.ps1" -ShortcutOnly
+Write-Host "Installed $destination, porterupdate.cmd and the Porter Start menu shortcut."
