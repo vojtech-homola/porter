@@ -14,7 +14,10 @@ jobs:
     outputs:
       version: ${{ steps.cargo.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Read Cargo version and verify pushed tag
         id: cargo
         run: |
@@ -38,7 +41,7 @@ jobs:
     env:
       ARCHIVE: porter-${{ needs.version.outputs.version }}-${{ matrix.platform }}.zip
     steps:
-      - uses: actions/checkout@v7
+      - *checkout
       - run: rustup toolchain install --no-self-update
       - name: Package Windows executable
         if: runner.os == 'Windows'
@@ -55,50 +58,60 @@ jobs:
       - name: Check installer, signature, checksum and packaged binary
         shell: bash
         run: bash scripts/check_package.sh "${{ needs.version.outputs.version }}" "${{ matrix.platform }}"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: target/dist/${{ env.ARCHIVE }}
           archive: false
           if-no-files-found: error
 
-  assemble:
+  dry-run:
+    if: github.event_name == 'workflow_dispatch'
     needs: [version, package]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
+      - *checkout
+      - &download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
           skip-decompress: true
-      - name: Ensure signing tools are available
+      - &signing-tools
+        name: Ensure signing tools are available
         run: |
           if ! /usr/bin/python3 -c 'import cryptography'; then
             sudo apt-get update -qq
             sudo apt-get install -y python3-cryptography
           fi
-      - name: Prepare release checksums
+      - &checksums
+        name: Prepare release checksums
         working-directory: dist
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           sha256sum "porter-$VERSION-windows-x64.zip" "porter-$VERSION-macos-arm64.zip" > SHA256SUMS
       - name: Test release signing with a disposable key
-        if: github.event_name == 'workflow_dispatch'
         working-directory: dist
         run: /usr/bin/python3 ../scripts/sign_release.py --test
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [version, package]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - *checkout
+      - *download
+      - *signing-tools
+      - *checksums
       - name: Sign and verify release checksums
-        if: github.event_name == 'push'
         working-directory: dist
         env:
           UPDATE_KEY: ${{ secrets.PORTER_UPDATE_KEY }}
         run: /usr/bin/python3 ../scripts/sign_release.py
       - name: Publish signed release
-        if: github.event_name == 'push'
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}

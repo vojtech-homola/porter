@@ -29,7 +29,7 @@ if args.test:
 else:
     secret = os.environ.pop("UPDATE_KEY", "")
     if not secret:
-        raise SystemExit("Set the PORTER_UPDATE_KEY repository secret before publishing.")
+        raise SystemExit("Set PORTER_UPDATE_KEY in the GitHub release environment before publishing.")
     private = keys.load_pem_private_key(secret.encode(), password=None)
 
 manifest = Path("SHA256SUMS").read_bytes()

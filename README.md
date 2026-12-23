@@ -96,8 +96,10 @@ Run **Actions → Release** manually to build both ZIPs, test the installers
 with valid and damaged packages, and test signing with a disposable key.
 You can download the artifacts from the run without publishing a release.
 
-For publishing, set the GitHub Actions secret `PORTER_UPDATE_KEY` to the Ed25519
-private key in PKCS#8 PEM format matching [the public key](assets/update-key.pem).
+For publishing, open **Settings → Environments → release** on GitHub. Under
+**Environment secrets**, set `PORTER_UPDATE_KEY` to the Ed25519 private key in
+PKCS#8 PEM format matching [the public key](assets/update-key.pem).
+Only the publish job on a version tag uses this environment.
 Keep the private key outside Git. Commit the version in `Cargo.toml` and
 `Cargo.lock`, then push a matching tag such as `0.3.0` without a `v` prefix.
 The release workflow verifies the tag, builds and checks both packages, then
