@@ -78,7 +78,8 @@ For a bundle without installing, run `bash scripts/bundle_macos.sh`; it creates
 `target/macos.noindex/Porter.app`. This uses local ad-hoc signing, without
 Developer ID signing or notarization.
 
-Run the same checks as CI locally with these commands.
+CI checks Windows and macOS on pull requests targeting `main` and on every
+push to `main`. You can also run **Actions → CI** manually or check locally.
 
 ```sh
 cargo fmt --all -- --check
@@ -88,10 +89,9 @@ cargo test --locked
 
 ## Releases
 
-Run **Actions → CI** manually to check both platforms. A manual **Release**
-run builds the two ZIPs, tests the installers against valid and damaged packages,
-and tests signing with a disposable key. It leaves downloadable artifacts without
-publishing a release.
+Run **Actions → Release** manually to build both ZIPs, test the installers
+with valid and damaged packages, and test signing with a disposable key.
+You can download the artifacts from the run without publishing a release.
 
 For publishing, set the GitHub Actions secret `PORTER_UPDATE_KEY` to the Ed25519
 private key in PKCS#8 PEM format matching [the public key](assets/update-key.pem).
