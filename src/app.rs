@@ -39,7 +39,6 @@ pub struct PorterApp {
     custom_config: Option<PathBuf>,
     updater: update::Updater,
     update_instance: Option<update::install::RunningApp>,
-    show_updates: bool,
     /// Started at login: stay hidden if the loaded settings provide a tray icon.
     background: bool,
     /// eframe shows the window after its first frame, so a background start hides it again.
@@ -93,7 +92,6 @@ impl PorterApp {
             custom_config: custom_config.then_some(path),
             updater: update::Updater::default(),
             update_instance: update::install::RunningApp::register(),
-            show_updates: false,
             background,
             hide_frames: if background { 3 } else { 0 },
             persistence: PersistenceState::default(),
@@ -119,6 +117,71 @@ impl PorterApp {
             && self.editor.is_none()
             && self.preset_editor.is_none()
             && !snapshots.values().any(|s| s.active)
+    }
+    fn settings_menu(&mut self, ui: &mut egui::Ui, snapshots: &HashMap<TunnelKey, TunnelSnapshot>) {
+        ui.set_width(260.0);
+        if self.closing || self.updater.installing() {
+            ui.disable();
+        }
+        if ui.button("Refresh SSH config").clicked() {
+            self.discovery.refresh();
+        }
+        if let Some(config) = &mut self.config {
+            let settings = &mut config.settings;
+            let mut changed =
+                theme::checkbox(ui, true, &mut settings.minimize_to_tray, "Close to tray")
+                    .changed();
+            if changed {
+                self.tray_error = None;
+            }
+            let mut login = settings.start_at_login;
+            if theme::checkbox(ui, true, &mut login, "Start at login").changed() {
+                match autostart::set(login, self.custom_config.as_deref()) {
+                    Ok(()) => {
+                        settings.start_at_login = login;
+                        self.autostart_error = None;
+                        changed = true;
+                    }
+                    Err(e) => self.autostart_error = Some(e),
+                }
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Theme");
+                for (mode, label) in [
+                    (ThemeMode::System, "System"),
+                    (ThemeMode::Light, "Light"),
+                    (ThemeMode::Dark, "Dark"),
+                ] {
+                    if ui
+                        .selectable_value(&mut settings.theme, mode, label)
+                        .changed()
+                    {
+                        theme::set_mode(ui.ctx(), mode);
+                        changed = true;
+                    }
+                }
+            });
+            if changed {
+                self.dirty();
+            }
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.strong("Updates");
+            ui.weak(concat!("Porter v", env!("CARGO_PKG_VERSION")));
+        });
+        let can_restart = self.can_restart(snapshots);
+        if let Some(config) = &mut self.config
+            && self.updater.ui(
+                ui,
+                &mut config.settings,
+                self.custom_config.as_deref(),
+                can_restart,
+            )
+        {
+            self.dirty();
+        }
     }
     fn dirty(&mut self) {
         self.persistence.edited(Instant::now());
@@ -664,67 +727,9 @@ impl eframe::App for PorterApp {
                             "Settings"
                         };
                         let settings = egui::Button::new(label).frame_when_inactive(false);
-                        egui::containers::menu::MenuButton::from_button(settings).ui(ui, |ui| {
-                            if ui.button("Refresh SSH config").clicked() {
-                                self.discovery.refresh();
-                                ui.close();
-                            }
-                            if let Some(c) = &mut self.config
-                                && theme::checkbox(
-                                    ui,
-                                    true,
-                                    &mut c.settings.minimize_to_tray,
-                                    "Close to tray",
-                                )
-                                .changed()
-                            {
-                                self.tray_error = None;
-                                self.dirty();
-                            }
-                            if let Some(c) = &mut self.config {
-                                let mut login = c.settings.start_at_login;
-                                if theme::checkbox(ui, true, &mut login, "Start at login").changed()
-                                {
-                                    match autostart::set(login, self.custom_config.as_deref()) {
-                                        Ok(()) => {
-                                            c.settings.start_at_login = login;
-                                            self.autostart_error = None;
-                                            self.dirty();
-                                        }
-                                        Err(e) => self.autostart_error = Some(e),
-                                    }
-                                }
-                            }
-                            if let Some(c) = &mut self.config {
-                                ui.separator();
-                                let changed = ui
-                                    .horizontal(|ui| {
-                                        ui.label("Theme");
-                                        let mut changed = false;
-                                        for (mode, label) in [
-                                            (ThemeMode::System, "System"),
-                                            (ThemeMode::Light, "Light"),
-                                            (ThemeMode::Dark, "Dark"),
-                                        ] {
-                                            changed |= ui
-                                                .selectable_value(&mut c.settings.theme, mode, label)
-                                                .changed();
-                                        }
-                                        changed
-                                    })
-                                    .inner;
-                                if changed {
-                                    theme::set_mode(ui.ctx(), c.settings.theme);
-                                    self.dirty();
-                                }
-                            }
-                            ui.separator();
-                            if self.config.is_some() && ui.button("Updates…").clicked() {
-                                self.show_updates = true;
-                                ui.close();
-                            }
-                            ui.label(concat!("Porter v", env!("CARGO_PKG_VERSION")));
-                        });
+                        egui::Popup::menu(&ui.add(settings))
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                            .show(|ui| self.settings_menu(ui, &snapshots));
                         let status = if self.persistence.saving.is_some() {
                             Some("Saving…")
                         } else if self.persistence.revision != self.persistence.saved_revision {

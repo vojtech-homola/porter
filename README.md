@@ -31,7 +31,7 @@ and unnotarized.
 
 ## Updates
 
-Open **Settings → Updates → Check for updates**. You can also enable automatic
+Open **Settings → Check for updates**. You can also enable automatic
 checks every 24 hours. Download the update, stop your tunnels and finish any
 edits, then choose **Install and restart**. Porter restores the previous version
 if the new one fails to start.

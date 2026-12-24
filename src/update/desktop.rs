@@ -1,4 +1,4 @@
-use super::{CURRENT, Check, Update, check, install};
+use super::{Check, Update, check, install};
 use crate::theme;
 use anyhow::Result;
 use eframe::egui;
@@ -105,16 +105,13 @@ impl Updater {
         can_restart: bool,
     ) -> bool {
         let mut changed = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.weak(format!("Porter {CURRENT}"));
-            if ui
-                .add_enabled(self.task.is_none(), egui::Button::new("Check for updates"))
-                .clicked()
-            {
-                self.check(settings);
-                changed = settings.check_for_updates;
-            }
-        });
+        if ui
+            .add_enabled(self.task.is_none(), egui::Button::new("Check for updates"))
+            .clicked()
+        {
+            self.check(settings);
+            changed = settings.check_for_updates;
+        }
         if theme::checkbox(
             ui,
             !self.installing(),
@@ -164,9 +161,6 @@ impl Updater {
             }
             State::Downloaded { version, .. } => {
                 ui.label(format!("Version {version} is ready to install."));
-                if !can_restart {
-                    ui.label("Stop all tunnels and finish your edits before restarting.");
-                }
                 if ui
                     .add_enabled(can_restart, theme::primary(ui, "Install and restart"))
                     .clicked()
@@ -178,6 +172,9 @@ impl Updater {
                         install::launch(dir, config.as_deref())?;
                         Ok(State::Restart)
                     }));
+                }
+                if !can_restart {
+                    ui.label("Stop all tunnels and finish your edits before restarting.");
                 }
             }
             State::Installing => {
