@@ -215,10 +215,15 @@ impl PorterApp {
             self.load_error = Some(e);
         }
     }
-    fn show_window(ctx: &egui::Context) {
-        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    fn set_window_visible(&mut self, ctx: &egui::Context, visible: bool) {
+        #[cfg(target_os = "macos")]
+        porter::platform::macos::set_dock_visible(visible);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(visible));
+        if visible {
+            self.hide_frames = 0;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
     }
     fn forget_password(&mut self, id: RemoteId) -> bool {
         self.clear_auth();
@@ -590,37 +595,30 @@ impl eframe::App for PorterApp {
         }
         if self.hide_frames > 0 {
             self.hide_frames -= 1;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.set_window_visible(ctx, false);
             ctx.request_repaint();
         }
         if self.background && (self.config.is_some() || self.load_error.is_some()) {
             self.background = false;
             // Without a tray icon there would be no way to reach a hidden window.
             if self.tray.is_none() {
-                self.hide_frames = 0;
-                Self::show_window(ctx);
+                self.set_window_visible(ctx, true);
             }
         }
         let commands = self.tray.as_ref().map(|t| t.poll()).unwrap_or_default();
         for command in commands {
             match command {
-                TrayCommand::Show => {
-                    Self::show_window(ctx);
-                }
+                TrayCommand::Show => self.set_window_visible(ctx, true),
                 TrayCommand::Exit => self.closing = true,
             }
         }
         if self.instance.drain_show_requests() > 0 {
-            Self::show_window(ctx);
+            self.set_window_visible(ctx, true);
         }
         if ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if tray_requested && !self.closing {
-                if self.tray.is_some() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                } else {
-                    self.closing = true;
-                }
+            if self.tray.is_some() && !self.closing {
+                self.set_window_visible(ctx, false);
             } else {
                 self.closing = true;
             }
