@@ -263,7 +263,7 @@ impl TunnelSupervisor {
     pub fn send(&self, command: SupervisorCommand) -> Result<(), String> {
         let ticket = self
             .next_command
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .map_err(|_| "Command identity space exhausted")?;
         let key = if let SupervisorCommand::Start(spec) = &command {
             Some(spec.key)

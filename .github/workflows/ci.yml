@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --no-self-update
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo test --locked
+      - name: Verify the Windows Start menu shortcut
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $bin = Join-Path $env:USERPROFILE '.local\bin'
+          New-Item -ItemType Directory -Force -Path $bin | Out-Null
+          Copy-Item -LiteralPath 'target\debug\porter.exe' -Destination $bin
+          ./install.ps1 -ShortcutOnly
+          $path = Join-Path ([Environment]::GetFolderPath('Programs')) 'Porter.lnk'
+          $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Resolve-Path -LiteralPath $path).Path)
+          if ($link.TargetPath -ne "$bin\porter.exe" -or $link.Arguments) {
+            throw 'The Start menu shortcut should open the installed Porter window.'
+          }

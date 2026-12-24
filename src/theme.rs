@@ -139,7 +139,7 @@ pub fn apply(ctx: &egui::Context) {
             };
             v.extreme_bg_color = field;
             v.text_edit_bg_color = Some(field);
-            v.code_bg_color = field;
+            v.code.bg_color = field;
             v.faint_bg_color = stripe;
             v.hyperlink_color = p.accent;
             v.warn_fg_color = p.warning;

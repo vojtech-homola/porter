@@ -7,7 +7,17 @@ fn main() {
         Ok("windows") => {}
         _ => panic!("Porter supports Windows and macOS only"),
     }
-    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("porter.res");
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let resource = out_dir.join("porter.rc");
+    let out = out_dir.join("porter.res");
+    let contents = format!(
+        include_str!("assets/porter.rc"),
+        version = env!("CARGO_PKG_VERSION"),
+        major = env!("CARGO_PKG_VERSION_MAJOR"),
+        minor = env!("CARGO_PKG_VERSION_MINOR"),
+        patch = env!("CARGO_PKG_VERSION_PATCH"),
+    );
+    std::fs::write(&resource, contents).expect("Failed to write Porter version resources");
     let mut candidates = vec![];
     if let Some(sdk) = env::var_os("WindowsSdkDir") {
         let bin = PathBuf::from(sdk).join("bin");
@@ -27,7 +37,7 @@ fn main() {
         .current_dir("assets")
         .arg("/nologo")
         .arg(format!("/fo{}", out.display()))
-        .arg("porter.rc")
+        .arg(resource)
         .status()
         .expect("Windows SDK resource compiler (rc.exe) is required");
     assert!(

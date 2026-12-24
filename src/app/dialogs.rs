@@ -5,6 +5,25 @@ impl PorterApp {
         ctx: &egui::Context,
         snapshots: &HashMap<TunnelKey, TunnelSnapshot>,
     ) {
+        if self.show_updates && !self.closing {
+            let can_restart = self.can_restart(snapshots);
+            let mut changed = false;
+            dialog("Porter updates")
+                .open(&mut self.show_updates)
+                .show(ctx, |ui| {
+                    if let Some(config) = &mut self.config {
+                        changed = self.updater.ui(
+                            ui,
+                            &mut config.settings,
+                            self.custom_config.as_deref(),
+                            can_restart,
+                        );
+                    }
+                });
+            if changed {
+                self.dirty();
+            }
+        }
         if let Some(editor) = &mut self.editor {
             match editor.show(ctx, &self.entries) {
                 Some(false) => self.editor = None,
@@ -152,7 +171,7 @@ impl PorterApp {
                         }
                         ui.add_space(6.0);
                         egui::Frame::new()
-                            .fill(ui.visuals().code_bg_color)
+                            .fill(ui.visuals().code.bg_color)
                             .corner_radius(8)
                             .inner_margin(10)
                             .show(ui, |ui| {
@@ -188,7 +207,7 @@ impl PorterApp {
                     ));
                     ui.add_space(6.0);
                     egui::Frame::new()
-                        .fill(ui.visuals().code_bg_color)
+                        .fill(ui.visuals().code.bg_color)
                         .corner_radius(8)
                         .inner_margin(10)
                         .show(ui, |ui| {
@@ -274,7 +293,7 @@ impl PorterApp {
                     ui::field(ui, "Password", &mut self.password, true);
                 } else {
                     egui::Frame::new()
-                        .fill(ui.visuals().code_bg_color)
+                        .fill(ui.visuals().code.bg_color)
                         .corner_radius(8)
                         .inner_margin(10)
                         .show(ui, |ui| {

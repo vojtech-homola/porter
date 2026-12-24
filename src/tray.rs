@@ -36,7 +36,7 @@ impl TrayController {
         let menu_ctx = ctx.clone();
         let show_id = show.id().clone();
         let exit_id = exit.id().clone();
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        MenuEvent::set_event_handler(Some(Arc::new(move |event| {
             let command = if event.id() == &show_id {
                 Some(TrayCommand::Show)
             } else if event.id() == &exit_id {
@@ -52,7 +52,7 @@ impl TrayController {
                 }
                 menu_ctx.request_repaint();
             }
-        }));
+        })));
         let queue = pending.clone();
         TrayIconEvent::set_event_handler(Some(move |event| {
             if matches!(
@@ -84,7 +84,7 @@ impl TrayController {
 }
 impl Drop for TrayController {
     fn drop(&mut self) {
-        MenuEvent::set_event_handler(None::<fn(MenuEvent)>);
+        MenuEvent::set_event_handler(None);
         TrayIconEvent::set_event_handler(None::<fn(TrayIconEvent)>);
     }
 }
