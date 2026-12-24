@@ -216,6 +216,7 @@ impl PorterApp {
         }
     }
     fn set_window_visible(&mut self, ctx: &egui::Context, visible: bool) {
+        self.background = false;
         #[cfg(target_os = "macos")]
         porter::platform::macos::set_dock_visible(visible);
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(visible));
@@ -593,27 +594,23 @@ impl eframe::App for PorterApp {
         if !tray_requested {
             self.tray = None;
         }
-        if self.hide_frames > 0 {
-            self.hide_frames -= 1;
-            self.set_window_visible(ctx, false);
-            ctx.request_repaint();
-        }
-        if self.background && (self.config.is_some() || self.load_error.is_some()) {
-            self.background = false;
-            // Without a tray icon there would be no way to reach a hidden window.
-            if self.tray.is_none() {
-                self.set_window_visible(ctx, true);
-            }
-        }
+        let mut show_requested = self.instance.drain_show_requests() > 0;
         let commands = self.tray.as_ref().map(|t| t.poll()).unwrap_or_default();
         for command in commands {
             match command {
-                TrayCommand::Show => self.set_window_visible(ctx, true),
+                TrayCommand::Show => show_requested = true,
                 TrayCommand::Exit => self.closing = true,
             }
         }
-        if self.instance.drain_show_requests() > 0 {
+        if show_requested {
             self.set_window_visible(ctx, true);
+        } else if self.background && (self.config.is_some() || self.load_error.is_some()) {
+            // Only hide the Dock icon once we have a working tray to reopen Porter.
+            self.set_window_visible(ctx, self.tray.is_none());
+        } else if self.hide_frames > 0 {
+            self.hide_frames -= 1;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            ctx.request_repaint();
         }
         if ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

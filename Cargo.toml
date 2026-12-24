@@ -1,6 +1,6 @@
 [package]
 name = "porter"
-version = "0.3.1"
+version = "0.3.2"
 default-run = "porter"
 edition = "2024"
 rust-version = "1.100"
@@ -37,4 +37,7 @@ libc = "0.2"
 libproc = "0.15"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSResponder", "NSRunningApplication"] }
+objc2-core-services = { version = "0.3", default-features = false, features = ["AE", "AEDataModel", "AERegistry", "AppleEvents"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "objc2-core-services"] }
 security-framework = "3.7"
+winit = { version = "0.30", default-features = false }

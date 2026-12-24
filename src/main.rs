@@ -104,6 +104,13 @@ fn main() -> eframe::Result {
         }
     };
     let options = eframe::NativeOptions {
+        #[cfg(target_os = "macos")]
+        event_loop_builder: Some(Box::new(move |builder| {
+            if background {
+                use winit::platform::macos::EventLoopBuilderExtMacOS;
+                builder.with_activate_ignoring_other_apps(false);
+            }
+        })),
         viewport: egui::ViewportBuilder::default()
             .with_title("Porter")
             .with_icon(icon::egui_icon())

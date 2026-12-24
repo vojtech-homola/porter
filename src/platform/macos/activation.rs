@@ -1,4 +1,9 @@
 use eframe::egui;
+use objc2::{
+    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, sel,
+};
+use objc2_core_services::{kAEReopenApplication, kCoreEventClass};
+use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventManager, NSObject};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
@@ -30,9 +35,29 @@ impl Drop for SingleInstanceGuard {
 }
 pub struct SingleInstanceSignalPump {
     pending: Arc<AtomicBool>,
+    reopen: Option<Retained<PorterReopenHandler>>,
     stop: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
 }
+
+// Finder and Spotlight send a reopen event to the running app instead of launching
+// a second process. Handle just that event so winit keeps its application delegate.
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = (Arc<AtomicBool>, egui::Context)]
+    struct PorterReopenHandler;
+
+    impl PorterReopenHandler {
+        #[unsafe(method(handleReopen:withReplyEvent:))]
+        fn handle_reopen(&self, _event: &NSAppleEventDescriptor, _reply: &NSAppleEventDescriptor) {
+            let (pending, ctx) = self.ivars();
+            pending.store(true, Ordering::Release);
+            ctx.request_repaint();
+        }
+    }
+);
+
 pub fn acquire(path: &Path) -> Result<SingleInstanceStart, String> {
     acquire_in(
         path,
@@ -92,6 +117,22 @@ fn acquire_in(path: &Path, runtime: &Path) -> io::Result<SingleInstanceStart> {
 impl SingleInstanceGuard {
     pub fn start_signal_pump(self, ctx: egui::Context) -> SingleInstanceSignalPump {
         let pending = Arc::new(AtomicBool::new(false));
+        let reopen = MainThreadMarker::new().map(|mtm| {
+            let handler = PorterReopenHandler::alloc(mtm).set_ivars((pending.clone(), ctx.clone()));
+            // SAFETY: NSObject's init takes no arguments. The selector above accepts
+            // both descriptors and the pump keeps the handler alive until removal.
+            unsafe {
+                let handler: Retained<PorterReopenHandler> = msg_send![super(handler), init];
+                NSAppleEventManager::sharedAppleEventManager()
+                    .setEventHandler_andSelector_forEventClass_andEventID(
+                        &handler,
+                        sel!(handleReopen:withReplyEvent:),
+                        kCoreEventClass,
+                        kAEReopenApplication,
+                    );
+                handler
+            }
+        });
         let stop = Arc::new(AtomicBool::new(false));
         let (p, s) = (pending.clone(), stop.clone());
         let worker = thread::spawn(move || {
@@ -117,6 +158,7 @@ impl SingleInstanceGuard {
         });
         SingleInstanceSignalPump {
             pending,
+            reopen,
             stop,
             worker: Some(worker),
         }
@@ -129,6 +171,10 @@ impl SingleInstanceSignalPump {
 }
 impl Drop for SingleInstanceSignalPump {
     fn drop(&mut self) {
+        if self.reopen.is_some() {
+            NSAppleEventManager::sharedAppleEventManager()
+                .removeEventHandlerForEventClass_andEventID(kCoreEventClass, kAEReopenApplication);
+        }
         self.stop.store(true, Ordering::Release);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
