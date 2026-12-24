@@ -171,7 +171,7 @@ impl PorterApp {
                         }
                         ui.add_space(6.0);
                         egui::Frame::new()
-                            .fill(ui.visuals().code_bg_color)
+                            .fill(ui.visuals().code.bg_color)
                             .corner_radius(8)
                             .inner_margin(10)
                             .show(ui, |ui| {
@@ -207,7 +207,7 @@ impl PorterApp {
                     ));
                     ui.add_space(6.0);
                     egui::Frame::new()
-                        .fill(ui.visuals().code_bg_color)
+                        .fill(ui.visuals().code.bg_color)
                         .corner_radius(8)
                         .inner_margin(10)
                         .show(ui, |ui| {
@@ -293,7 +293,7 @@ impl PorterApp {
                     ui::field(ui, "Password", &mut self.password, true);
                 } else {
                     egui::Frame::new()
-                        .fill(ui.visuals().code_bg_color)
+                        .fill(ui.visuals().code.bg_color)
                         .corner_radius(8)
                         .inner_margin(10)
                         .show(ui, |ui| {

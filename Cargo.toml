@@ -1,9 +1,9 @@
 [package]
 name = "porter"
-version = "0.2.1"
+version = "0.3.0"
 default-run = "porter"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.100"
 description = "A Windows and macOS desktop manager for supervised SSH port forwards."
 license = "MIT"
 repository = "https://github.com/vojtech-homola/porter"
@@ -16,21 +16,21 @@ inspection = ["eframe/inspection"]
 anyhow = "1"
 directories = "6.0"
 ed25519-dalek = { version = "3", features = ["pem"] }
-eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "accesskit", "links"] }
-# egui 0.37 only bundles emoji glyphs (such as the remove icon) behind this feature.
-egui = { version = "0.37", default-features = false, features = ["monochrome_emoji_fonts"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "accesskit", "links"] }
+# Bundle emoji glyphs such as the remove icon.
+egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
 rfd = "0.18"
 semver = "1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.11"
-tempfile = "3.15"
-tray-icon = "0.26"
-ureq = { version = "3.1", default-features = false, features = ["native-tls"] }
+tempfile = "3.27"
+tray-icon = "0.29"
+ureq = { version = "3.6", default-features = false, features = ["native-tls"] }
 
 [target.'cfg(windows)'.dependencies]
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Diagnostics_ToolHelp", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Diagnostics_ToolHelp", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
