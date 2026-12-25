@@ -131,6 +131,22 @@ pub fn atomic_replace(target: &Path, temp: &Path, backup: &Path) -> io::Result<(
     dir.sync_all()
 }
 
+pub fn set_dock_visible(visible: bool) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+
+    let mtm = MainThreadMarker::new().expect("Porter's UI runs on the main thread");
+    let app = NSApplication::sharedApplication(mtm);
+    let policy = if visible {
+        NSApplicationActivationPolicy::Regular
+    } else {
+        NSApplicationActivationPolicy::Accessory
+    };
+    if app.activationPolicy() != policy && !app.setActivationPolicy(policy) {
+        eprintln!("Could not change Porter's Dock visibility");
+    }
+}
+
 pub fn show_startup_error(message: &str) {
     eprintln!("Porter cannot start: {message}");
     struct ErrorWindow(String);

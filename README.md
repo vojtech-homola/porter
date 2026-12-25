@@ -56,7 +56,9 @@ Good to know:
   saved securely (DPAPI on Windows, Keychain on macOS). **Forget password** removes them.
 - MFA and key passphrase prompts aren't supported; use `ssh-add` for encrypted keys.
 - Auto reconnect is off by default and can be turned on per port in the **…** menu.
-- With **Close to tray** on, closing the window hides Porter. Quit from the tray icon.
+- With **Close to tray** on, closing the window hides Porter. On macOS, the Dock icon
+  also disappears. Reopen Porter from Finder or choose **Show Porter** in the menu bar.
+  Choose **Exit Porter** from the tray or menu bar to quit.
 - **Start at login** launches Porter when you sign in. It starts hidden in the tray if
   **Close to tray** is on; otherwise its window opens. Tunnels are not started automatically.
 - Config is stored in `%APPDATA%\Porter\Porter\config\config.json` (Windows) or
